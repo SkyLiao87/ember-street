@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+    <meta name="theme-color" content="#233831" />
+    <title data-zh="余烬街">Ember Street</title>
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Crect width='40' height='40' rx='5' fill='%23263831'/%3E%3Ccircle cx='25' cy='13' r='8' fill='%23d88c54'/%3E%3Cpath d='m6 27 8-14 8 14m-5 0 8-11 9 11' fill='none' stroke='%23faf1d8' stroke-width='2'/%3E%3C/svg%3E"
+    />
+    <link rel="stylesheet" href="style.css" />
+    <script defer src="localization.js"></script>
+    <script defer src="city.js"></script>
+    <script defer src="world.js"></script>
+    <script defer src="equipment.js"></script>
+    <script defer src="households.js"></script>
+    <script defer src="icons.js"></script>
+    <script defer src="watch-audio.js"></script>
+    <script defer src="paint.js"></script>
+    <script defer src="game.js"></script>
+  </head>
+  <body>
+    <section id="front" class="front" data-view="loading" aria-label="Ember Street" data-zh-aria-label="余烬街">
+      <div class="front-scene" aria-hidden="true">
+        <img id="frontDay" src="assets/street-day.webp" alt="" fetchpriority="high" />
+        <img id="frontNight" src="assets/street-night.webp" alt="" />
+      </div>
+      <div id="loadingScreen" class="front-loading" role="status">
+        <span class="front-emblem" data-icon="brand" aria-hidden="true"></span>
+        <strong data-zh="余烬街">Ember Street</strong>
+        <p data-zh="正在载入西岸街区">Loading the West Bank</p>
+        <i class="load-track" aria-hidden="true"></i>
+      </div>
+      <section id="menuScreen" class="front-menu" aria-labelledby="frontTitle" hidden>
+        <div class="front-menu-inner">
+          <div class="front-signature"><span class="front-emblem" data-icon="brand" aria-hidden="true"></span><span>EMBER STREET</span></div>
+          <h1 id="frontTitle">余烬街</h1>
+          <p class="front-premise">白天搜寻，入夜守住家门。</p>
+          <p class="front-save" id="frontSave" hidden></p>
+          <div class="front-actions">
+            <button id="frontContinue" class="front-primary" data-front="resume" hidden></button>
+            <button id="frontNew" class="front-primary" data-front="new">开始生存 <span data-icon="arrow" aria-hidden="true"></span></button>
+          </div>
+          <div class="front-tools">
+            <button data-front="help">生存指南</button>
+            <button data-front="settings">游戏设置</button>
+            <button id="frontSound" data-front="sound" aria-pressed="false">声音</button>
+          </div>
+        </div>
+      </section>
+      <section id="introScreen" class="front-intro" aria-labelledby="introTitle" hidden>
+        <div class="intro-caption">
+          <div>
+            <p class="intro-time">第一天 <span>08:00</span></p>
+            <h2 id="introTitle">西岸街区</h2>
+            <p class="intro-objective">天黑前，把物资带回据点。</p>
+          </div>
+          <button id="introSkip" class="front-ghost" data-front="skip">跳过开场 <span data-icon="arrow" aria-hidden="true"></span></button>
+        </div>
+      </section>
+    </section>
+    <div class="app" inert>
+      <header class="mast">
+        <div class="brand">
+          <span class="brandmark" data-icon="brand"></span>
+          <div>
+            <h1>余烬街</h1>
+            <small>EMBER STREET</small>
+          </div>
+        </div>
+        <div class="clock-group">
+          <span class="phase-ico" id="phaseIcon"></span>
+          <div><small id="dayTag">DAY 01 / 03</small><strong id="phaseText">第一天 · 白昼</strong></div>
+          <div class="watch">
+            <b id="clock">08:00</b><span class="watch-track"><i id="timeFill"></i></span>
+          </div>
+        </div>
+        <div class="mast-tools">
+          <button class="iconbtn" id="sound" title="开启声音" aria-label="开启声音"></button
+          ><button class="iconbtn" id="help" title="生存指南" aria-label="生存指南"></button
+          ><button class="iconbtn" id="pause" title="暂停" aria-label="暂停"></button>
+        </div>
+      </header>
+      <main>
+        <section class="viewport" id="viewport" aria-label="可探索的游戏地图">
+          <canvas
+            id="map"
+            tabindex="0"
+            aria-label="西岸街区。点击门牌进入建筑，点击地面移动，方向键或 WASD 移动，E 互动，空格挥击。"
+          ></canvas>
+          <div class="map-heading">
+            <div class="map-kicker"><i></i><span id="region">WEST BANK</span></div>
+            <h2 id="sceneName">西岸街区</h2>
+            <div class="submap" id="mapSub">街区地图</div>
+            <div id="qiaoTag" class="qiao-tag" hidden><strong>东库货签</strong><span id="qiaoBin"></span><small id="qiaoActivity"></small></div>
+          </div>
+          <div class="compass" aria-hidden="true"><span>N</span><i></i></div>
+          <div class="heavy-status" id="heavyStatus" hidden>
+            <div><strong>重躯</strong><span id="heavyIntent" aria-live="polite"></span></div>
+            <progress id="heavyLife" aria-label="重躯体力"></progress>
+          </div>
+          <div class="markers" id="markers" aria-label="地图上的地点"></div>
+          <div id="phaseVeil" class="phase-veil" aria-hidden="true"></div>
+          <div id="transition" class="transition" aria-live="polite"></div>
+          <div id="toast" class="toast" role="status"></div>
+          <div class="road-controls">
+            <div id="routeHud" class="route-hud" hidden><span id="routeName"></span><button id="routeStop" title="停止导航" aria-label="停止导航">×</button></div>
+            <div id="vehicleHud" class="vehicle-hud" hidden>
+              <div><span data-icon="fuel" aria-hidden="true"></span><b id="vehicleOil"></b></div>
+              <button type="button" id="vehicleQuiet" aria-pressed="false" title="切换低噪慢行，地图会更新用时"><span data-icon="sound" aria-hidden="true"></span><span id="vehicleMode"></span></button>
+            </div>
+          </div>
+          <div class="map-foot">
+            <div class="map-key">
+              <span><i class="you"></i>你</span><span><i class="refuge"></i>据点</span
+              ><span><i class="danger"></i>感染者</span>
+            </div>
+            <div class="map-buttons">
+              <button id="places" title="打开城市地图（M）">地图</button
+              ><button id="zoomOut" aria-label="缩小" title="缩小">−</button
+              ><button id="zoomReset" aria-label="重置视野" title="重置视野">1×</button
+              ><button id="zoomIn" aria-label="放大" title="放大">+</button>
+            </div>
+          </div>
+        </section>
+        <aside class="rail">
+          <div id="fieldBelt" class="field-belt" aria-label="随身道具" hidden>
+            <div class="field-buttons">
+              <button id="tinAction" class="small-act"></button>
+              <button id="cancelTin" class="small-act" hidden>收起响罐</button>
+              <button id="bowAction" class="small-act"></button>
+              <button id="boltAction" class="small-act" hidden></button>
+              <button id="wrapAction" class="small-act" hidden></button>
+            </div>
+            <small id="fieldHint"></small>
+          </div>
+          <nav aria-label="幸存者面板">
+            <button id="statusTab" class="tab active"><span data-icon="journal"></span>生存手记</button
+            ><button id="craftTab" class="tab"><span data-icon="tools"></span>工作台</button>
+          </nav>
+          <section id="materialPicker" class="material-picker" aria-labelledby="pickTitle" aria-describedby="pickPlan" tabindex="-1" hidden>
+            <div class="pick-heading"><strong id="pickTitle"></strong><button id="pickClose" aria-label="收起选料">×</button></div>
+            <div id="pickPlan" class="pick-plan"></div>
+            <div id="pickDanger" class="pick-danger" role="status" hidden></div>
+            <div id="pickKinds" class="pick-kinds"></div>
+            <div class="pick-controls"><span id="pickCount" aria-live="polite"></span><button id="pickFull" class="secondary" hidden>装满</button><button id="pickConfirm" class="primary">装入料袋</button></div>
+          </section>
+          <div class="rail-scroll" id="railBody"></div>
+          <div class="rail-bottom">
+            <button id="mainAction" class="primary"></button
+            ><button id="nightAction" class="secondary"></button>
+          </div>
+        </aside>
+      </main>
+      <footer>
+        <div class="controls">
+          <span><kbd>WASD</kbd><em>/</em><kbd>↑↓←→</kbd> 移动</span><span><kbd>E</kbd> 互动</span
+          ><span><kbd>SPACE</kbd> 挥击</span
+          ><span class="pointer-hint"><b data-icon="cursor"></b> 点击地面或标记前往</span>
+        </div>
+        <div class="saved" id="saveState"></div>
+      </footer>
+    </div>
+    <dialog id="dialog" aria-labelledby="dialogTitle">
+      <div class="modal-inner">
+        <button class="dialog-x iconbtn" id="closeDialog" aria-label="关闭">×</button>
+        <div id="dialogContent"></div>
+      </div>
+    </dialog>
+  </body>
+</html>

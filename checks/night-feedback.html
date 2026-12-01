@@ -1,0 +1,249 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<title>余烬街守夜反馈回归</title>
+<pre id="result">正在核对守夜反馈。</pre>
+<iframe title="守夜场景" width="900" height="620"></iframe>
+<script type="module">
+const result = document.querySelector("#result");
+const frame = document.querySelector("iframe");
+const entry = new URL("../index.html", location.href);
+
+// Each run supplies its own save and clock before the game loads.
+function installCase(playerPlace, foePlace, mode) {
+  const storage = new Map();
+  window.cues = [];
+  window.AudioContext = class extends OfflineAudioContext {
+    constructor() { super(1, 22050, 22050); }
+  };
+  Object.defineProperty(window, "localStorage", { value: {
+    getItem(key) {
+      if (storage.has(key)) return storage.get(key);
+      if (key === "ember-street.single.v1.sound" && (playerPlace === "street" || mode !== "basic")) return "on";
+      if (key !== "ember-street.single.v1") return null;
+      const create = WatchAudio.create;
+      WatchAudio.create = context => {
+        const mixer = create(context), play = mixer.play;
+        mixer.play = (cue, time, volume) => {
+          const scheduled = play(cue, time, volume);
+          if (scheduled) window.cues.push(cue);
+          return scheduled;
+        };
+        return mixer;
+      };
+      const s = Street.fresh(), door = Street.byId.home.door;
+      Object.assign(s, { started: true, phase: "night", nightBase: "home", place: playerPlace, waveIndex: 5 });
+      Households.initialize(s);
+      Object.assign(s.p, playerPlace === "home" ? {x: 2.24, y: 4.73} : {x: door, y: 3.74});
+      const point = foePlace === "street" ? {x: door + .1, y: 3.69} : {x: 2.24, y: 4.8};
+      const enemy = { id: 70, place: foePlace, ...point, hp: 4, max: 4, speed: 0, cd: 90 };
+      if (mode === "fast") Object.assign(enemy, {fast: true, hp: 2, max: 2});
+      if (mode === "counter") Object.assign(enemy, {elite: true, hp: 8, max: 28, recovery: 2.6});
+      if (mode === "gate-block") {
+        s.sites.home.panelHits = 1;
+        enemy.cd = 0;
+      }
+      if (mode === "gate-hit" || mode === "crowd") {
+        s.sites.home.stock = 0;
+        enemy.cd = 0;
+      }
+      if (mode === "gate-break") {
+        s.sites.home.hp = 18;
+        Object.assign(enemy, {elite: true, hp: 28, max: 28, windup: .03});
+      }
+      if (mode === "windup")
+        Object.assign(enemy, {elite: true, hp: 28, max: 28});
+      if (mode === "lan") s.recruited = true;
+      if (mode === "lamp") s.sites.home.lamp = true;
+      if (mode === "bow" || mode === "bow-overlap") Object.assign(s.field,{bow:true,bowLevel:1,bolts:2});
+      if (mode === "bow-overlap") Object.assign(enemy, {elite: true, hp: 28, max: 28, windup: .36});
+      if (mode === "support-finisher") {
+        s.recruited = true;
+        s.sites.home.lamp = true;
+        enemy.hp = 1;
+      }
+      s.enemies = [enemy];
+      if (mode === "crowd") s.enemies.push({...enemy, id: 71, x: door - .1});
+      return JSON.stringify(s);
+    },
+    setItem(key, value) { storage.set(key, value); },
+  } });
+  window.requestAnimationFrame = callback => { window.gameFrame = callback; return 1; };
+  window.addEventListener("load", () => {
+    const draw = Art.draw;
+    Art.draw = (canvas, s, view) => {
+      draw(canvas, s, view);
+      window.observed = {
+        hp: s.enemies[0]?.hp || 0, count: s.foeCount, gate: s.sites.home.hp, self: s.p.hp,
+        warning: s.enemies.find(e => e.elite)?.windup || 0,
+        visible: view.fx.filter(f => f.place === s.place), all: view.fx, place: s.place,
+      };
+    };
+  });
+}
+
+function assert(ok, reason) { if (!ok) throw new Error(reason); }
+
+try {
+  const html = await (await fetch(entry)).text();
+  async function setup(player, foe, mode = "basic") {
+    const loaded = new Promise(resolve => { frame.onload = resolve; });
+    const boot = "(" + installCase + ")(..." + JSON.stringify([player, foe, mode]) + ")";
+    frame.srcdoc = html.replace("<head>", () => '<head><base href="' + entry.href + '"><script>' + boot + '<\/script>');
+    await loaded;
+    const w = frame.contentWindow, doc = frame.contentDocument;
+    const resume = doc.getElementById("frontContinue");
+    if (resume.hidden) await new Promise(resolve => {
+      new MutationObserver((_, observer) => {
+        if (resume.hidden) return;
+        observer.disconnect();
+        resolve();
+      }).observe(resume, {attributes: true, attributeFilter: ["hidden"]});
+    });
+    resume.click();
+    assert(doc.getElementById("front").hidden, "从主界面继续守夜");
+    let clock = 0;
+    const advance = steps => { for (let i = 0; i < steps; i++) w.gameFrame(clock += 40); };
+    const button = id => doc.getElementById(id).click();
+    const keyed = () => {
+      for (const type of ["keydown","keyup"]) w.dispatchEvent(new w.KeyboardEvent(type, {code: "Space"}));
+    };
+    advance(1);
+    return {w, button, advance, keyed};
+  }
+  for (const [player, foe] of [["home","street"], ["street","home"], ["street","street"]]) {
+    const {w, button, advance, keyed} = await setup(player, foe);
+    const words = () => w.observed.visible.filter(f => f.targetId === 70).map(f => f.word).join();
+    const side = player === foe ? "" : foe === "street" ? "门外 " : "门内 ";
+    const gate = w.observed.gate;
+    button("mainAction"); advance(1);
+    assert(w.observed.hp === 2 && words() === side + "−2", player + "/" + foe + " 首击");
+    assert(w.observed.visible.some(f => f.kind === "hit" && f.targetId === 70 && !f.body), "健康目标留在交战中");
+    assert(w.cues.join(" ") === (player === "home" ? "" : "swing hit"), "挥击与命中声音");
+    button("pause"); advance(15); button("mainAction"); advance(1);
+    assert(w.observed.hp === 2 && words() === side + "−2", "暂停");
+    button("closeDialog"); advance(15);
+    keyed();
+    advance(1);
+    assert(w.observed.count === 1 && words() === side + "击退", "末击");
+    const final = w.observed.visible.find(f => f.kind === "defeat");
+    assert(final?.body.place === foe && final.timing.landAt === .19, "倒地轮廓在真实一侧");
+    if (player === "street") assert(w.cues.slice(-2).join(" ") === "swing finish", "击退声音");
+    advance(18); button("mainAction"); advance(1);
+    assert(words() === "" && w.observed.count === 1 && w.observed.visible.some(f => Number.isFinite(f.angle)), "空挥");
+    assert(w.observed.gate === gate, "门板耐久");
+    if (player === "street") {
+      assert(w.cues.join(" ") === "swing hit swing finish fall swing", "空挥只有刀风，倒地声另行触发");
+      button("sound"); advance(15); keyed(); advance(1);
+      assert(w.cues.length === 6 && w.observed.visible.some(f => f.kind === "swing"), "静音后挥击仍有画面");
+    }
+  }
+  {
+    const {w, advance, keyed} = await setup("street", "street", "fast");
+    keyed(); advance(1);
+    assert(w.observed.count === 1 && w.observed.visible.find(f => f.kind === "defeat")?.life < .40, "快袭短倒地");
+    advance(10);
+    assert(!w.observed.all.some(f => f.body), "下一次挥击前清掉快袭倒地剪影");
+  }
+  {
+    const {w, advance, button, keyed} = await setup("home", "street", "counter");
+    keyed(); advance(1);
+    assert(w.observed.hp === 4 && w.observed.visible.some(f => f.word === "门外 反击 −4"), "收招反击标记");
+    advance(13); keyed(); advance(1);
+    const heavy = () => w.observed.visible.find(f => f.kind === "defeat");
+    assert(w.observed.count === 1 && heavy()?.word === "门外 重躯倒下" && heavy()?.timing.landAt === .48, "击退重躯保留落地段");
+    advance(5); const frozen = heavy().time;
+    button("pause"); advance(25);
+    assert(heavy().time === frozen && !w.cues.includes("heavyFall"), "暂停冻结落地时点");
+    button("closeDialog"); advance(13);
+    assert(w.cues.join(" ") === "swing counter swing heavyFinish heavyFall" && heavy(), "反击、末击和落地各有声音");
+    advance(15);
+    assert(!heavy() && w.observed.count === 1, "收尾只结算一次");
+  }
+  {
+    const {w, button, advance} = await setup("street", "street", "bow");
+    button("bowAction"); advance(1);
+    const impact = () => w.observed.all.find(f => f.source === "bow");
+    assert(w.observed.hp === 2 && w.cues.join(" ") === "bowRelease" && impact().time > impact().life,
+      "弩箭如实结算，先响弩弦");
+    advance(2);
+    assert(w.cues.join(" ") === "bowRelease boltHit" && impact().time <= impact().life,
+      "箭到目标后只响一次命中");
+  }
+  {
+    const {w, button, advance, keyed} = await setup("street", "street", "bow-overlap");
+    button("bowAction"); keyed(); advance(1);
+    assert(w.observed.hp === 24 && w.cues.join(" ") === "bowRelease swing hit",
+      "同一重躯先吃到弩箭伤害，再吃到近战伤害，近战立即出声");
+    button("pause"); advance(8);
+    assert(w.cues.join(" ") === "bowRelease swing hit", "暂停时冻结飞行和蓄力");
+    button("closeDialog"); advance(2);
+    assert(w.cues.join(" ") === "bowRelease swing hit warning boltHit",
+      "恢复后临砸提示优先，同目标的弩箭命中声仍在箭到时响一次");
+  }
+  {
+    const {w, button, advance, keyed} = await setup("street", "street", "bow");
+    button("bowAction"); keyed(); advance(3);
+    assert(w.observed.count === 1 && w.cues.join(" ") === "bowRelease swing finish boltHit",
+      "近战先击倒目标时，弩箭命中声照常播出");
+    advance(12);
+    assert(w.cues.join(" ") === "bowRelease swing finish boltHit fall" && w.observed.count === 1,
+      "近战击倒只结算一次，落地声也只播一次");
+  }
+  for (const [mode, kind, label] of [
+    ["gate-block","gate-block","护板挡下"], ["gate-hit","gate-hit","门板 −4"], ["gate-break","gate-break","门板破裂"],
+  ]) {
+    const {w, advance} = await setup("home", "street", mode);
+    const before = w.observed.gate;
+    advance(2);
+    assert(w.observed.visible.some(f => f.kind === kind && f.word === label), label + " 在门内能看见");
+    assert(w.observed.all.some(f => f.kind === kind && f.place === "street"), label + " 在街上也有同一次接触");
+    assert(w.observed.gate === (mode === "gate-block" ? before : mode === "gate-hit" ? before - 4 : 0), label + " 实际耐久");
+    const sound = mode === "gate-block" ? "guard" : mode === "gate-hit" ? "gate" : "breach";
+    assert(w.cues.filter(cue => cue === sound).length === 1, "同一次撞门只在可见侧出声");
+    if (mode === "gate-break") {
+      assert(w.observed.self === 82 && w.observed.visible.some(f => f.kind === "hurt"), "门板破裂与玩家受伤可同时区分");
+      assert(w.observed.visible.some(f => f.kind === "slam") && w.cues.includes("slam"), "重砸与破门独立反馈");
+    }
+  }
+  {
+    const {w, advance, button, keyed} = await setup("home", "street", "windup");
+    const gate = w.observed.gate;
+    advance(2);
+    assert(w.observed.warning > 1.6 && w.cues.join(" ") === "windup", "抬臂起手有独立声音");
+    keyed(); advance(32);
+    assert(w.observed.hp === 26 && w.observed.warning > .30 && w.observed.gate === gate, "砍击不会吞掉蓄力");
+    button("pause"); const frozen = w.observed.warning; advance(20);
+    assert(w.observed.warning === frozen && !w.cues.includes("warning"), "停在蓄力时不播放落砸预告");
+    button("closeDialog"); advance(7);
+    assert(w.observed.warning > 0 && w.cues.at(-1) === "warning" && w.observed.gate === gate, "落砸前只提醒一次");
+    advance(7);
+    assert(w.observed.warning === 0 && w.observed.gate === gate - 24 &&
+      w.observed.all.filter(f => f.kind === "slam").length === 2, "落砸按真实半径和伤害结算，两侧都有爆发");
+    assert(w.cues.join(" ") === "windup swing hit warning slam hurt", "挥击、抬臂、预警、落砸与受伤的声音顺序");
+  }
+  {
+    const {w, advance, keyed} = await setup("home", "street", "crowd");
+    const gate = w.observed.gate;
+    keyed(); advance(1);
+    assert(w.observed.hp === 2 && w.observed.gate === gate - 8, "扎堆时挥击和两次撞门均按原规则结算");
+    assert(w.observed.visible.some(f => f.kind === "hit") &&
+      w.observed.visible.some(f => f.kind === "gate-hit" && f.word === "门板 −8"), "同时撞门合并耐久提示");
+    assert(w.cues.join(" ") === "swing hit gate", "相邻撞门不叠加两次音头");
+  }
+  for (const mode of ["lan","lamp","support-finisher"]) {
+    const {w, advance} = await setup("home", "street", mode);
+    advance(1);
+    const lamp = mode === "lamp", finished = mode === "support-finisher";
+    const cue = w.observed.visible.find(f => f.targetId === 70);
+    assert(cue?.source === (lamp ? "lamp" : "lan") && cue?.word.startsWith(lamp ? "门外 守夜灯" : "门外 阿岚"), "支援命中来源");
+    assert(w.observed.hp === (finished ? 0 : lamp ? 2 : 3) && w.observed.count === Number(finished), "支援伤害或末击只结算一次");
+    assert(w.cues[0] === (lamp ? "lamp" : finished ? "finish" : "lan"), "支援声与实际触发来源一致");
+  }
+  result.textContent = "PASS · 同侧与隔门、连续挥击与静音、同目标弩箭与近战、扎堆撞门、支援、蓄力与落砸、轻重倒地与暂停";
+} catch (error) {
+  result.textContent = "FAIL · " + error.message;
+  throw error;
+}
+</script>
+</html>
