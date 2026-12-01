@@ -2049,6 +2049,12 @@ dialog[data-view="ledger"] { width: min(710px, 94vw); }
   .pause-summary div { padding: 8px 7px; }
   .settings-row { padding-inline: 10px; }
 }
+@media (max-height: 420px) and (orientation: landscape) {
+  dialog[data-view="pause"] .modal-inner { padding-block: 14px; }
+  .pause-head { margin-bottom: 11px; }
+  .pause-summary { margin-bottom: 8px; }
+  .pause-summary div { padding-block: 7px; }
+}
 @media (prefers-reduced-motion: reduce) {
   .gameover-art img { animation: none !important; }
 }
