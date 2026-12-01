@@ -1,12 +1,12 @@
 # Ember Street · 余烬街
 
-[简体中文](#简体中文)
+**[Play Now · 开始游戏](https://skyliao87.github.io/ember-street-web/)** · [简体中文](#简体中文)
 
 **Scavenge by day. Hold the door by night.** Ember Street is a single-player survival game with a browser version and an iPhone project. Search a connected city for supplies, haul them home, and defend your base until dawn after the third night. Four neighboring households have their own stores, supply runs, and doors to defend.
 
 ![An isometric view of the West Bank, with the Old Apartments, Birch Clinic, and East Street Auto Shop](assets/street-day.webp)
 
-## Play in a browser
+## Play locally in a browser
 
 Use **Code → Download ZIP** on GitHub, then extract the project. You can also clone the repository with Git. With Python 3 installed, open a terminal in the folder containing `index.html` and run this command.
 
@@ -87,7 +87,7 @@ Selected furniture and street props were rendered from Sandro Maglione's [Inklin
 
 《余烬街》是一款单机生存游戏。白天在城市里搜物资、搬运和制作，夜里守住据点，撑到第三夜结束后的清晨。四位街坊各有自己的家，会外出找料、升级门板，也可能趁你不在来翻仓。
 
-### 怎么打开游戏
+### 在本地打开游戏
 
 在 GitHub 点 **Code → Download ZIP**，解压后在有 `index.html` 的文件夹打开终端。安装 Python 3 后运行下面的命令，再点 [127.0.0.1:8000](http://127.0.0.1:8000/) 进入游戏。
 
