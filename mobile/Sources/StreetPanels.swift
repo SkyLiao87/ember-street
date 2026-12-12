@@ -15,6 +15,7 @@ struct PanelHost: View {
         case .location: return ("mappin",game.detail.location?.title ?? "地点")
         case .vehicle: return (gameSymbol(game.detail.vehicle?.id ?? "pickup"),game.detail.vehicle?.name ?? "载具")
         case .workshop: return ("hammer","据点工作台")
+        case .body: return (gameSymbol("fitness"),"身体与补给")
         case .bag: return ("backpack","随身背包")
         case .records: return ("book.closed","五家守望记录")
         case .recruit: return ("person.crop.circle.badge.plus","阿岚")
@@ -22,15 +23,17 @@ struct PanelHost: View {
         case .supply: return ("cart","老乔的补给车")
         case .radio: return ("dot.radiowaves.left.and.right","街区互助台")
         case .materials: return ("shippingbox","挑选门料")
-        case .beginNight: return ("moon.stars","提前开始守夜")
+        case .beginNight: return ("shield","落闸之前")
         case .credits: return ("info.circle","制作与素材")
+        case .saveSlots: return ("books.vertical",streetCopy("战役与存档","Campaigns & saves"))
+        case .campaign: return ("book.pages",streetCopy("街区手记","District journal"))
         }
     }
 
     var body: some View {
         GeometryReader { g in
-            let width = min(panel == .records ? 597 : panel == .workshop ? 464 : panel == .places ? 752 : panel == .vehicle ? 414 : 370, g.size.width-22)
-            let wide = panel == .records || panel == .places || panel == .location || panel == .vehicle || panel == .settings || panel == .guide || game.screen != .play
+            let width = min([.records,.campaign].contains(panel) ? 597 : [.workshop,.saveSlots].contains(panel) ? 464 : panel == .places ? 752 : panel == .vehicle ? 414 : 370, g.size.width-22)
+            let wide = [.records,.places,.location,.vehicle,.settings,.guide,.campaign,.saveSlots].contains(panel) || game.screen != .play
             let panelHeight: CGFloat=panel == .location ? 256 : 400
             ZStack(alignment:wide ? .center : .trailing) {
                 StreetInk.ink.opacity(wide ? 0.28 : 0.18).ignoresSafeArea()
@@ -77,16 +80,37 @@ struct PanelHost: View {
         case .vehicle:
             if let vehicle=game.detail.vehicle { VehiclePanel(game:game,vehicle:vehicle) }
         case .workshop: WorkshopPanel(game:game)
+        case .body:
+            if let body=game.detail.survival { ProvisionsPanel(game:game, supply:body) }
         case .bag: BagPanel(game:game)
         case .records: RecordsPanel(game:game)
         case .materials: MaterialsPanel(game:game)
+        case .saveSlots:
+            VStack(alignment:.leading,spacing:12) {
+                ForEach(StreetMode.allCases, id:\.self) { mode in
+                    VStack(alignment:.leading,spacing:7) {
+                        Label(mode.title,systemImage: mode == .campaign ? "lightbulb.max" : "shield")
+                            .font(calligraphy(22)).foregroundStyle(StreetInk.accent)
+                        streetCaption(mode.subtitle).font(.system(size:12)).foregroundStyle(StreetInk.muted)
+                        HStack(spacing:6) {
+                            if game.status.hasSave(mode) {
+                                StreetButton(title:streetCopy("打开存档","Open save"),icon:"play.fill",primary:true,identifier:"load_"+mode.rawValue) { game.loadSlot(mode) }
+                            }
+                            StreetButton(title:streetCopy("新开一局","Start a new run"),icon:"arrow.right",primary:!game.status.hasSave(mode),identifier:"start_"+mode.rawValue) { game.requestNew(mode:mode) }
+                        }
+                    }
+                    if mode == .campaign { StreetRule() }
+                }
+            }
+        case .campaign:
+            if let entry = game.detail.campaign { CampaignPanel(game:game,entry:entry) }
         case .pause:
             VStack(spacing:7) {
                 StreetButton(title:"继续游戏",icon:"play.fill",primary:true,identifier:"resume_game",action:game.dismiss)
                 StreetButton(title:"五家守望记录",icon:"book.closed",identifier:"pause_records") { game.show(.records,nested:true) }
                 StreetButton(title:"设置",icon:"gearshape",identifier:"pause_settings") { game.show(.settings,nested:true) }
                 StreetButton(title:"生存指南",icon:"book",identifier:"pause_guide") { game.show(.guide,nested:true) }
-                StreetButton(title:"重新开局",icon:"arrow.counterclockwise",identifier:"pause_restart") { game.show(.restart,nested:true) }
+                StreetButton(title:"重新开局",icon:"arrow.counterclockwise",identifier:"pause_restart",action:game.requestNew)
                 StreetButton(title:"存档并返回主界面",icon:"house",identifier:"save_menu",action:game.menu)
             }
         case .settings:
@@ -98,6 +122,13 @@ struct PanelHost: View {
                         StreetButton(title:"简体中文",primary:game.language == .chinese,identifier:"language_zh") { game.setLanguage(.chinese) }
                     }
                 }
+                VStack(alignment:.leading,spacing:5) {
+                    streetCaption("世界版本").font(.system(size:13,weight:.semibold))
+                    HStack(spacing:6) {
+                        StreetButton(title:"永夜版",primary:!game.daylight,identifier:"edition_evernight") { game.setEdition(daylight:false) }
+                        StreetButton(title:"白天版",primary:game.daylight,identifier:"edition_daylight") { game.setEdition(daylight:true) }
+                    }
+                }
                 SwitchRow(icon:"waveform",title:"游戏声音",note:"脚步外的交互提示、击中、撞门和重躯蓄力",
                           enabled:Binding(get:{game.status.sound},set:{game.act("sound",$0)}))
                 SwitchRow(icon:"sparkles",title:"减少动态效果",note:"缩短过场，停用镜头推移和飘散粒子",
@@ -107,25 +138,32 @@ struct PanelHost: View {
             }
         case .guide:
             VStack(spacing:8) {
-                PanelRow(icon:"hand.tap",title:"点房间、柜子或地面",detail:"会自动寻找路径。搜索时停住，等进度条走完。")
+                if game.status.mode == .campaign || game.screen == .menu {
+                    PanelRow(icon:"book.pages",title:StreetMode.campaign.title,
+                             detail:streetCopy("街区手记会标出重建工程、缺料与能去的地点。诊所、货运和配电所依次开工；最后一夜前决定把电送到哪里。", "Open the district journal for worksites, supplies and routes. Restore the clinic, freight line and substation, then choose where the power goes."))
+                    PanelRow(icon:"figure.walk",title:streetCopy("撤离与续守","Evacuation & overtime"),
+                             detail:streetCopy("门失守时，可从街区手记撤到空屋。原仓物资留在旧址。全队倒下可回到本轮搜寻开始时，复电后可以留在原城继续守夜。", "When the door breaks, evacuate to a vacant building from the district journal. Stored goods stay behind. Retry a wipe from the start of this cycle or keep living here after power returns."))
+                }
+                PanelRow(icon:"hand.tap",title:"点房间、柜子或地面",detail:WorldEdition.daylight ? "会自动寻找路径。搜索时停住，等进度条走完。" : "点地面走动，拖动街面转动手灯")
                 PanelRow(icon:"map",title:"沿街探索城市",detail:"点建筑或长按地面可加标记。当前基地会默认收藏，选中收藏即可沿路前往。")
                 PanelRow(icon:"car.side.fill",title:"驾驶与装货",detail:"地图可找车辆、加油站和外围货仓。开车到货仓外挑门料，每件占 1 个货位。「回家卸车」会把门料放进门料箱。")
-                PanelRow(icon:gameSymbol("mute"),title:"车声与消音器",detail:"白天的车声会惊动感染者。开车时可切换低噪慢行，也可把做好的消音器带到修车铺门外安装。")
-                PanelRow(icon:"person.2",title:"阿岚与街坊",detail:"白天带罐头到诊所招募阿岚。屋主离门够远，才能进侧仓，撞见会被追缴。")
-                PanelRow(icon:"hammer",title:"把材料带回据点",detail:"撑木进仓后自动挡普通撞门。制作可排三项，夜里也继续。搬家时已装设施留在原址。")
+                PanelRow(icon:gameSymbol("mute"),title:"车声与消音器",detail:"街上的车声会惊动感染者。开车时可切换低噪慢行，也可把做好的消音器带到修车铺门外安装。")
+                PanelRow(icon:"person.2",title:"阿岚与街坊",detail:"搜寻时带罐头到诊所招募阿岚。屋主离门够远，才能进侧仓，撞见会被追缴。")
+                PanelRow(icon:"hammer",title:"把材料带回据点",detail:"撑木进仓后自动挡普通撞门。制作可排三项，尸潮中也继续。搬家时已装设施留在原址。")
                 PanelRow(icon:"shield.lefthalf.filled",title:"在门口按住挥击",detail:"长按会持续反击。门被撞开时留意体力，补门、吃罐头或使用绷带。")
-                PanelRow(icon:"exclamationmark.triangle",title:"第三夜的重躯",detail:"走出红圈，等它砸落再回去。收招时挥击伤害翻倍。修车铺的缓冲器可做液压门撑。")
-                PanelRow(icon:"cart",title:"白天留意货车和检修钥匙",detail:"第二天可帮忙卸货借手推车，也可截下余货。第三天先到旧公寓外取钥匙。")
+                PanelRow(icon:"exclamationmark.triangle",title:"第三轮的重躯",detail:"走出红圈，等它砸落再回去。收招时挥击伤害翻倍。修车铺的缓冲器可做液压门撑。")
+                PanelRow(icon:"cart",title:"搜寻时留意货车和检修钥匙",detail:"第二轮可帮忙卸货借手推车，也可截下余货。第三轮先到旧公寓外取钥匙。")
             }
         case .restart:
             VStack(alignment:.leading,spacing:11) {
-                Explanation("开新局会替换目前的生存进度。")
+                streetCaption(game.newMode.title).font(.headline)
+                Explanation(streetCopy("重新开局会替换这个战役的存档。", "Starting over replaces this campaign's save."))
                 StreetButton(title:"确认重新开局",icon:"arrow.counterclockwise",primary:true,identifier:"confirm_restart",action:game.startNew)
                 StreetButton(title:"返回",identifier:"cancel_restart",action:game.dismiss)
             }
         case .recruit:
             VStack(alignment:.leading,spacing:10) {
-                Explanation("“诊所后屋是我的家。给我一份罐头，我白天可以帮你看仓，晚上得回来守诊所。”")
+                Explanation("“诊所后屋是我的家。给我一份罐头，我搜寻时可以帮你看仓，警报一响就得回来守诊所。”")
                 StreetButton(title:"分享罐头 ×1 · 结成守望队",icon:"person.2",primary:true,identifier:"recruit_lan") { game.act("join") }
                     .disabled((game.status.bag["food"] ?? 0) < 1)
                 StreetButton(title:"稍后再谈",action:game.dismiss)
@@ -139,7 +177,7 @@ struct PanelHost: View {
         case .supply:
             if let deal = game.detail.supply {
                 VStack(alignment:.leading,spacing:8) {
-                    Explanation("“给一份罐头，帮我们把箱子送到修车铺。卸完以后，空车借你，今晚我给你留补门备料。”")
+                    Explanation("“给一份罐头，帮我们把箱子送到修车铺。卸完以后，空车借你，这轮我给你留补门备料。”")
                     PanelRow(icon:"shippingbox",title:"车上余货",detail:deal.goods)
                     PanelRow(icon:"person.2",title:"成功卸货的分成",detail:"你拿\(deal.receive)；阿渡拿\(deal.du)")
                     StreetButton(title:deal.share.isEmpty ? "帮忙卸货 · 罐头 ×1" : deal.share,icon:"cart",primary:true,identifier:"share_supply") { game.act("share",true) }
@@ -156,16 +194,145 @@ struct PanelHost: View {
                 PanelRow(icon:"shield",title:"修车铺东口 · 备用护板",detail:"扛回据点就会挂上，可以挡普通撞门。") { game.act("takeRadio","gatePanel") }
             }
         case .beginNight:
+            let s = game.status, d = game.detail
             VStack(alignment:.leading,spacing:9) {
-                Explanation("结束剩下的白天，在\(game.status.base)开始第\(nightWord(game.status.day))夜。")
-                StreetButton(title:"落闸守夜",icon:"moon.fill",primary:true,tint:StreetInk.ember,identifier:"confirm_night",action:game.startWatch)
-                StreetButton(title:"继续准备",action:game.dismiss)
+                Explanation("第\(nightWord(s.day))轮 · \(s.base) · 距警报 \(s.seconds) 秒")
+                PanelRow(icon:"shield",title:"门耐久 \(s.door) / \(s.maxDoor)",detail:"仓内撑木 ×\(d.crate)")
+                streetCaption("预计从街口抵达").font(.subheadline.weight(.semibold))
+                LazyVGrid(columns:[GridItem(.adaptive(minimum:135),alignment:.leading)],alignment:.leading,spacing:4) {
+                    ForEach(d.watchForecast) { group in
+                        Label(streetText(group.label)+" ×\(group.count)",systemImage:gameSymbol(group.id))
+                    }
+                }.font(.caption).foregroundStyle(StreetInk.accent)
+                PanelRow(icon:"hammer",title:d.jobs.isEmpty ? "工作台空闲" : "尸潮中继续制作",
+                         detail:d.jobs.isEmpty ? "打开工作台" : d.jobs.map(\.name).joined(separator:" → ")) { game.show(.workshop) }
+                if !d.duskSupplies.isEmpty {
+                    PanelRow(icon:"bell.badge",title:"落闸会错过",detail:d.duskSupplies.joined(separator:"、"))
+                }
+                HStack {
+                    StreetButton(title:"继续准备",action:game.dismiss)
+                    StreetButton(title:"落闸守夜",icon:"shield.fill",primary:true,tint:StreetInk.ember,identifier:"confirm_night",action:game.startWatch)
+                }
             }
         case .credits:
             VStack(alignment:.leading,spacing:9) {
                 PanelRow(icon:"paintbrush",title:"标题插画与过场美术",detail:"ChatGPT 图像生成")
                 PanelRow(icon:"map",title:"街景与室内",detail:"《余烬街》自绘墨线街景。部分家具素材来自 Inkline Town，Apache License 2.0。")
                 PanelRow(icon:"waveform",title:"守夜拟音",detail:"rubberduck 与 qubodup，CC0 音效。")
+            }
+        }
+    }
+}
+
+private struct CampaignPanel: View {
+    @ObservedObject var game: GameSession
+    let entry: CampaignJournal
+
+    var body: some View {
+        let letters = entry.letters ?? [], receipts = entry.receipts ?? []
+        let hasMail = !letters.isEmpty || !receipts.isEmpty
+        VStack(alignment:.leading,spacing:11) {
+            if hasMail {
+                HStack(spacing:6) {
+                    StreetButton(title:streetCopy("重建工程","Rebuilding"),icon:"wrench.and.screwdriver",primary:!game.readingLetters,identifier:"journal_projects") { game.readingLetters=false }
+                    StreetButton(title:streetCopy("街坊来信","Neighbour mail")+(letters.isEmpty ? "" : " · \(letters.count)"),icon:"envelope",primary:game.readingLetters,identifier:"journal_mail") { game.readingLetters=true }
+                }
+            }
+            if hasMail && game.readingLetters {
+                ForEach(letters, id:\.day) { letter in
+                    VStack(alignment:.leading,spacing:6) {
+                        HStack(alignment:.firstTextBaseline) {
+                            streetCaption(letter.title).font(calligraphy(22))
+                            Spacer(minLength:5)
+                            streetCaption("第\(nightWord(letter.day))轮").font(tabular(11)).foregroundStyle(StreetInk.accent)
+                        }
+                        streetCaption(letter.note).font(.system(size:13)).fixedSize(horizontal:false, vertical:true)
+                        Label(streetCopy("取件地 · ","Collect at ")+streetText(letter.from),systemImage:"shippingbox")
+                        Label(streetCopy("收件人 · ","For ")+streetText(letter.to),systemImage:"person")
+                        streetCaption(letter.state+" · "+letter.cargoSize)
+                            .font(tabular(12)).foregroundStyle(StreetInk.accent)
+                        ForEach(entry.actions.filter { $0.id.hasPrefix("letter-") && $0.id.hasSuffix("-\(letter.day)") }) { action in
+                            actionRow(action,symbol:action.id.hasPrefix("letter-get") ? "shippingbox" : "arrow.right")
+                        }
+                    }
+                    .font(.system(size:12)).foregroundStyle(StreetInk.ink)
+                    .accessibilityElement(children:.contain).accessibilityIdentifier("letter_\(letter.day)")
+                    StreetRule()
+                }
+                if !receipts.isEmpty {
+                    streetCaption(streetCopy("交货回执","Delivery receipts")).font(calligraphy(20)).foregroundStyle(StreetInk.accent)
+                    ForEach(receipts, id:\.day) { receipt in
+                        PanelRow(icon:"checkmark.seal",title:"第\(nightWord(receipt.day))轮",detail:receipt.text)
+                            .accessibilityIdentifier("receipt_\(receipt.day)")
+                    }
+                }
+            } else {
+                works
+            }
+        }
+    }
+
+    private func actionRow(_ action: CampaignAction, symbol: String) -> some View {
+        PanelRow(icon:symbol,title:action.label,detail:action.note,available:action.enabled) {
+            game.campaignAction(action.id)
+        }.accessibilityIdentifier("campaign_"+action.id)
+    }
+
+    private var works: some View {
+        VStack(alignment:.leading,spacing:11) {
+            HStack(alignment:.top,spacing:12) {
+                Artwork(name:entry.art,focal:.trailing)
+                    .frame(width:133,height:85).clipShape(FieldPlate(cut:6))
+                VStack(alignment:.leading,spacing:5) {
+                    streetCaption(entry.chapter).font(calligraphy(23)).foregroundStyle(StreetInk.accent)
+                    streetCaption(entry.story).font(.system(size:12)).foregroundStyle(StreetInk.muted)
+                        .fixedSize(horizontal:false,vertical:true)
+                }
+                Spacer(minLength:0)
+            }
+            streetCaption(entry.goal).font(.system(size:15,weight:.semibold))
+            if !entry.lights.isEmpty {
+                Label(streetText(entry.lights),systemImage:"lightbulb")
+                    .font(.system(size:12,weight:.medium)).foregroundStyle(StreetInk.accent)
+            }
+            if game.status.continued == true, let ending = game.status.outcomeText, !ending.isEmpty {
+                HStack(spacing:8) {
+                    Artwork(name:game.status.victoryArtwork,focal:.trailing)
+                        .frame(width:100,height:65).clipShape(FieldPlate(cut:5)).accessibilityHidden(true)
+                    PanelRow(icon:"flag",title:ending,detail:game.status.outcomeStory ?? "",
+                             tail:game.status.completedDay.map { streetText("第\(nightWord($0))轮") } ?? "")
+                }
+            }
+            ForEach(entry.actions.filter { $0.group == "relay" }) { action in
+                actionRow(action,symbol:"light.beacon.max")
+            }
+            if let plan=entry.relayPlan, !plan.isEmpty { Explanation(plan) }
+            if let receipt=entry.relayReceipt, !receipt.isEmpty { Explanation(receipt) }
+            let shifts = entry.actions.filter { $0.group == "shift" }
+            if !shifts.isEmpty || entry.shiftReceipt?.isEmpty == false {
+                streetCaption(streetCopy("门前木工班","Gate carpentry")).font(calligraphy(20)).foregroundStyle(StreetInk.accent)
+                if !shifts.isEmpty {
+                    streetCaption("每两小时用一份木料做一根撑木。在家可用备门箱，外出要自带木料。工班以 24 倍计时，可随时收工，最晚留到 18:00。")
+                        .font(.system(size:12)).foregroundStyle(StreetInk.muted).fixedSize(horizontal:false, vertical:true)
+                    ForEach(shifts) { action in actionRow(action,symbol:"hammer") }
+                }
+                if let receipt=entry.shiftReceipt, !receipt.isEmpty {
+                    Label(receipt,systemImage:"checkmark.seal").font(.system(size:12)).fixedSize(horizontal:false, vertical:true)
+                }
+                StreetRule()
+            }
+            ForEach(entry.actions.filter { !$0.id.hasPrefix("letter-") && $0.group != "shift" && $0.group != "relay" }) { action in
+                actionRow(action,symbol:action.group == "neighbors" ? "person.2" : action.group == "supply" ? "shippingbox" : "wrench.and.screwdriver")
+            }
+            if !entry.neighbors.isEmpty {
+                StreetRule()
+                ForEach(entry.neighbors, id:\.name) { neighbor in
+                    HStack(alignment:.firstTextBaseline) {
+                        streetCaption(neighbor.name).font(.system(size:13,weight:.semibold))
+                        Spacer()
+                        streetCaption(neighbor.state).font(.system(size:12)).foregroundStyle(StreetInk.muted)
+                    }
+                }
             }
         }
     }
@@ -240,7 +407,7 @@ private struct VehiclePanel: View {
                 Label(streetText("车况 \(vehicle.condition) / 100"),systemImage:"wrench.and.screwdriver.fill")
             }.font(.system(size:14,weight:.semibold)).foregroundStyle(StreetInk.accent)
             HStack {
-                streetCaption("每 10 地图单位耗油 \(vehicle.rate) L")
+                Label(streetText("每 10 地图单位耗油 \(vehicle.rate) L"),systemImage:gameSymbol("consumption"))
                 Spacer()
                 Label(streetText("载货 \(vehicle.count) / \(vehicle.capacity)"),systemImage:"shippingbox")
             }.font(.system(size:12,weight:.medium)).foregroundStyle(StreetInk.accent)
@@ -287,7 +454,7 @@ private struct MapPanel: View {
             if tab == .city, let atlas=game.cityAtlas, let route=game.navigation {
                 CityMapPanel(game:game,atlas:atlas,route:route)
             } else if tab == .local {
-                Explanation(game.status.tip.replacingOccurrences(of:"按住空格守门",with:"按住挥击守门"))
+                Explanation(game.status.tip)
                 ForEach(d.nearby.filter { $0.empty != true }) { mark in
                     PanelRow(icon:mark.symbol,title:mark.title) { game.travel("object",mark.id) }
                         .accessibilityIdentifier("object_"+mark.id)
@@ -300,6 +467,10 @@ private struct MapPanel: View {
                 if let drop=d.drop {
                     PanelRow(icon:drop.symbol,title:drop.title,detail:"互助台交货地点") { game.travel("event",drop.id) }
                         .accessibilityIdentifier("event_"+drop.id)
+                }
+                if let cache=d.cache, let seconds=cache.seconds {
+                    PanelRow(icon:cache.symbol,title:cache.title,detail:"开箱需 \(seconds) 秒") { game.travel("event",cache.id) }
+                        .accessibilityIdentifier("event_"+cache.id)
                 }
                 ForEach(d.names) { name in
                     PanelRow(icon:"house",title:name.name,
@@ -332,16 +503,16 @@ private struct CityMapPanel: View {
     @State private var dragOrigin: WorldPoint?
     @State private var name = ""
 
-    private let current = Color(red:0.16,green:0.36,blue:0.28)
-    private let pinColor = Color(red:0.67,green:0.34,blue:0.22)
-    private let homeColor = Color(red:0.48,green:0.39,blue:0.24)
-    private let fuelColor = Color(red:0.66,green:0.42,blue:0.21)
-    private let truckColor = Color(red:0.32,green:0.44,blue:0.51)
-    private let depotColor = Color(red:0.46,green:0.53,blue:0.40)
+    private let current = Color(red:0.475,green:0.788,blue:0.682)
+    private let pinColor = Color(red:0.847,green:0.506,blue:0.388)
+    private let homeColor = Color(red:0.859,green:0.678,blue:0.451)
+    private let fuelColor = Color(red:0.804,green:0.580,blue:0.349)
+    private let truckColor = Color(red:0.506,green:0.659,blue:0.733)
+    private let depotColor = Color(red:0.620,green:0.675,blue:0.529)
     private let plots = [
-        Color(red:0.68,green:0.74,blue:0.63), Color(red:0.83,green:0.73,blue:0.59),
-        Color(red:0.73,green:0.67,blue:0.63), Color(red:0.64,green:0.69,blue:0.68),
-        Color(red:0.58,green:0.71,blue:0.65),
+        Color(red:0.208,green:0.294,blue:0.290), Color(red:0.294,green:0.275,blue:0.239),
+        Color(red:0.278,green:0.251,blue:0.294), Color(red:0.220,green:0.282,blue:0.325),
+        Color(red:0.188,green:0.282,blue:0.314),
     ]
 
     var body: some View {
@@ -366,23 +537,30 @@ private struct CityMapPanel: View {
                     let area = CGRect(x:0,y:0,width:size.width,height:size.height)
                     context.fill(Path(area),with:.color(Color(uiColor:StreetInk.paper)))
                     drawRect(context,AtlasRect(x:atlas.x,y:atlas.y,w:atlas.w,h:atlas.h),tr,
-                             Color(red:0.89,green:0.91,blue:0.84))
-                    drawRect(context,atlas.river,tr,Color(red:0.53,green:0.69,blue:0.68))
+                             Color(red:0.125,green:0.184,blue:0.216))
+                    drawRect(context,atlas.river,tr,Color(red:0.153,green:0.243,blue:0.290))
                     for road in atlas.roads {
-                        drawRect(context,road,tr,Color(red:0.97,green:0.95,blue:0.90))
+                        drawRect(context,road,tr,Color(red:0.322,green:0.380,blue:0.416))
                     }
                     for plot in atlas.plots { drawRect(context,plot,tr,plots[plot.zone ?? 0]) }
+                    if let alternate=route.linenAlternate, let first=alternate.first {
+                        var line=Path()
+                        line.move(to:land(first,tr))
+                        for p in alternate.dropFirst() { line.addLine(to:land(p,tr)) }
+                        context.stroke(line,with:.color(route.selected.linenLane=="cut" ? current : StreetInk.ember),style:StrokeStyle(lineWidth:1.5,dash:[2,4]))
+                    }
                     if route.preview.count>1 && (route.seconds ?? 0)>0 {
                         var path=Path()
                         for (i,p) in route.preview.enumerated() {
                             let at=land(p,tr)
                             if i==0 { path.move(to:at) } else { path.addLine(to:at) }
                         }
-                        context.stroke(path,with:.color(.white),style:StrokeStyle(lineWidth:5,lineCap:.round,lineJoin:.round))
-                        context.stroke(path,with:.color(current),style:StrokeStyle(lineWidth:2.4,lineCap:.round,lineJoin:.round,dash:[5,4]))
+                        context.stroke(path,with:.color(StreetInk.base),style:StrokeStyle(lineWidth:5,lineCap:.round,lineJoin:.round))
+                        context.stroke(path,with:.color(route.selected.linenLane=="cut" ? StreetInk.ember : current),style:StrokeStyle(lineWidth:2.4,lineCap:.round,lineJoin:.round,dash:[5,4]))
                     }
                     drawPin(context,land(route.home.point,tr),homeColor)
                     for pin in route.pins { drawPin(context,land(WorldPoint(x:pin.x,y:pin.y),tr),pinColor) }
+                    for stop in route.patrol ?? [] { drawPin(context,land(WorldPoint(x:stop.x,y:stop.y),tr),StreetInk.accent) }
                     for stop in route.stations {
                         let p=land(WorldPoint(x:stop.x,y:stop.y),tr)
                         drawService(context,p,stop.available ? fuelColor : StreetInk.muted)
@@ -393,8 +571,21 @@ private struct CityMapPanel: View {
                         context.fill(sign,with:.color(depot.count>0 ? depotColor : StreetInk.muted))
                         context.stroke(sign,with:.color(.white),lineWidth:1)
                     }
+                    if let spot=route.alleyTinSpot {
+                        let at=land(spot,tr)
+                        context.draw(Text(Image(systemName:gameSymbol("tin"))).font(.system(size:12,weight:.bold))
+                            .foregroundColor(StreetInk.ember),at:CGPoint(x:at.x,y:at.y-4))
+                    }
                     for car in route.vehicles {
                         drawService(context,land(WorldPoint(x:car.x,y:car.y),tr),truckColor)
+                    }
+                    for work in route.works ?? [] {
+                        let at=land(WorldPoint(x:work.x,y:work.y),tr)
+                        let sign=Path(roundedRect:CGRect(x:at.x-7,y:at.y-11,width:14,height:14),cornerRadius:3)
+                        context.fill(sign,with:.color(work.online ? StreetInk.accent : StreetInk.plate))
+                        context.stroke(sign,with:.color(StreetInk.accent),lineWidth:1.2)
+                        context.draw(Text(Image(systemName:work.symbol)).font(.system(size:8,weight:.bold))
+                            .foregroundColor(work.online ? .white : StreetInk.accent),at:CGPoint(x:at.x,y:at.y-4))
                     }
                     let player=land(route.position.point,tr)
                     let dot=Path(ellipseIn:CGRect(x:player.x-5,y:player.y-5,width:10,height:10))
@@ -506,6 +697,23 @@ private struct CityMapPanel: View {
                             .buttonStyle(.plain).accessibilityIdentifier("map_route")
                     }
                 }
+                if let choices=route.linenOptions {
+                    ForEach(choices) { option in
+                        PanelRow(icon:gameSymbol(option.id=="cut" ? "shoeCovers" : "lamp"),title:option.name,
+                                 detail:option.id=="cut" ? "贴着休眠感染者经过。" : "沿外街绕开巷口。",
+                                 tail:"\(option.seconds) "+streetCopy("秒","s")) { select("linen-"+option.id) }
+                            .accessibilityAddTraits(option.active ? .isSelected : [])
+                            .overlay(alignment:.leading) { if option.active { Rectangle().fill(StreetInk.accent).frame(width:3) } }
+                    }
+                    if let cover=route.linenCover { streetCaption(cover).font(.system(size:11)) }
+                    if route.canWear==true && route.selected.linenLane=="cut" {
+                        StreetButton(title:"穿上静步鞋套",icon:gameSymbol("shoeCovers")) { game.mapAction("wearCovers") }
+                    }
+                    if let hint=route.tinHint { streetCaption(hint).font(.system(size:11)) }
+                    if (route.alleyTins ?? 0)>0 {
+                        StreetButton(title:"前往投罐点",icon:gameSymbol("tin")) { game.dismiss(); game.act("mapAlleyTin") }
+                    }
+                }
                 if !route.duskMessage.isEmpty {
                     streetCaption(route.duskMessage).font(.system(size:11,weight:.medium))
                         .foregroundStyle(StreetInk.hazard).accessibilityIdentifier("map_dusk")
@@ -580,6 +788,32 @@ private struct CityMapPanel: View {
                         }
                     }
                 }.frame(maxHeight:56)
+            }
+            if let stops=route.patrol, !stops.isEmpty {
+                StreetRule(tint:StreetInk.border)
+                streetCaption("夜巡交接图").font(.system(size:12,weight:.bold))
+                streetCaption(game.detail.patrol?.medicalTaken==true && game.detail.patrol?.satchel==true ? "两处应急柜已开启" : "每个应急柜需一枚熔芯。沿图走到门口，用手灯找后室。").font(.system(size:11))
+                ForEach(stops) { stop in
+                    PanelRow(icon:gameSymbol(stop.icon),title:stop.name,detail:stop.address+"\n"+stop.detail) { select(stop.id) }
+                }
+            } else if game.detail.patrol?.chart==true {
+                streetCaption("两处应急柜已开启，街区的布草车也都搜过了。").font(.system(size:11))
+            }
+            if let works=route.works, !works.isEmpty {
+                StreetRule(tint:StreetInk.border)
+                streetCaption(streetCopy("公共设施","Public works")).font(.system(size:11,weight:.bold))
+                ForEach(works) { work in
+                    Button { select(work.id) } label: {
+                        HStack(spacing:4) {
+                            Label(streetText(work.name),systemImage:work.symbol)
+                            Spacer(minLength:3)
+                            Image(systemName:work.online ? "checkmark.circle.fill" : "wrench").foregroundStyle(StreetInk.accent)
+                        }.font(.system(size:11,weight:.medium)).padding(5).background(StreetInk.plate)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(work.name+" · "+streetCopy(work.online ? "已恢复" : "待修复",work.online ? "Online" : "Needs repair"))
+                    .accessibilityIdentifier("map_"+work.id)
+                }
             }
             transportStops
         }.foregroundStyle(StreetInk.ink)
@@ -836,6 +1070,35 @@ private struct ItemPicture: View {
     }
 }
 
+private struct ProvisionsPanel: View {
+    @ObservedObject var game: GameSession
+    let supply: BodySupplies
+
+    var body: some View {
+        VStack(alignment:.leading,spacing:6) {
+            PanelRow(icon:gameSymbol("fitness"), title:"身体素质 \(supply.fitness) · 体力 \(game.status.life)/100",
+                     detail:"饱食 \(supply.satiety) · 水分 \(supply.hydration)")
+            PanelRow(icon:"fork.knife",title:"膳食种类 \(supply.diet.count)/3 · 据点静养 +\(supply.rate) 体力/分钟",
+                     detail:supply.diet.isEmpty ? "最近未进食" : supply.diet.joined(separator:" / "))
+            PanelRow(icon:gameSymbol("mutation"),title:"变异 \(supply.mutation)"+(supply.exposure>supply.mutation ? " → \(supply.exposure)" : ""),
+                     detail:"搜寻时在据点站定可恢复体力。饱食、饮水和搭配饮食有助恢复，变异越高恢复越慢。")
+            if supply.exposure>0, let dose=supply.tools.first(where: { $0.id=="inject" }) { provision(dose) }
+            streetCaption("随身饮食").font(.headline)
+            if supply.lots.isEmpty { streetCaption("背包里没有食物和水。").font(.caption) }
+            ForEach(supply.lots) { item in provision(item) }
+            streetCaption("面包坊找谷物，配餐柜找蛋白质，杂货店找果蔬。").font(.caption)
+            streetCaption("处理与护理").font(.headline)
+            ForEach(supply.tools.filter { supply.exposure==0 || $0.id != "inject" }) { item in provision(item) }
+        }
+    }
+
+    private func provision(_ item: ProvisionRow) -> some View {
+        PanelRow(icon:gameSymbol(item.icon),title:item.name,detail:item.detail,available:item.enabled) {
+            game.useProvision(item.id)
+        }.accessibilityIdentifier("provision_"+item.id)
+    }
+}
+
 private struct BagPanel: View {
     @ObservedObject var game: GameSession
 
@@ -843,22 +1106,48 @@ private struct BagPanel: View {
         let d = game.detail, s = game.status
         VStack(alignment:.leading,spacing:7) {
             SupplyStrip(counts:s.bag)
+            if let body=d.survival {
+                PanelRow(icon:gameSymbol("fitness"),title:"身体与补给",detail:"饱食 \(body.satiety) · 水分 \(body.hydration) · 变异 \(body.mutation)") {
+                    game.show(.body,nested:true)
+                }
+            }
+            if let p=d.patrol {
+                PanelRow(icon:gameSymbol("patrolMap"),title:"夜巡交接图",
+                         detail:p.atLinenFork==true ? "洗衣店 · 选择步行路线" : p.chart ? (p.medicalTaken && p.satchel ? "查找替换鞋套" : "查看巡检地点") : "旧公寓门厅 · 值班桌") {
+                    if p.chart {
+                        game.show(.places)
+                        if p.atLinenFork==true { game.mapAction("mapSelect","patrol:linen") }
+                    } else { game.travel("visit","home") }
+                }
+                if p.chart { PanelRow(icon:gameSymbol("fuse"),title:"陶瓷熔芯",tail:"×\(p.fuses)") }
+                if p.satchel { PanelRow(icon:gameSymbol("satchel"),title:"信差挎包",detail:"徒步门料容量升至 4 件") }
+                if p.medicalTaken {
+                    PanelRow(icon:gameSymbol("shoeCovers"),title:p.quietLeft>0 ? "静步余程 \(p.quietLeft) 格" : "穿上静步鞋套",
+                             detail:"每双可步行 40 格。洗衣店布草车有替换鞋套。",tail:"×\(p.covers)",available:p.canWear) { game.act("wearCovers") }
+                }
+            }
+            if !s.part.isEmpty {
+                PanelRow(icon:"wrench.adjustable",title:streetCopy("检修物资","Workshop supplies"),detail:s.part)
+                    .accessibilityIdentifier("inventory_part")
+            }
+            ForEach((d.campaign?.letters ?? []).filter { $0.carrier == "pack" }, id:\.day) { letter in
+                PanelRow(icon:"envelope",title:letter.title,detail:streetCopy("收件人 · ","For ")+letter.to+" · "+letter.cargoSize)
+                    .accessibilityIdentifier("inventory_parcel_\(letter.day)")
+            }
+            if s.timber>0 { PanelRow(icon:"shippingbox",title:"手上货物",detail:"撑木 ×\(s.timber)") }
             if let vehicle=d.vehicle {
                 PanelRow(icon:"fuelpump.fill",title:"随身汽油 \(vehicle.fuel) L",
                          detail:"备用电瓶 \(vehicle.battery) · 便携维修箱 \(vehicle.kits)")
                 if vehicle.mufflers>0 {
-                    PanelRow(icon:gameSymbol("mute"),title:"改装消音器 ×\(vehicle.mufflers)",
+                    PanelRow(icon:gameSymbol("muffler"),title:"改装消音器 ×\(vehicle.mufflers)",
                              detail:"停在修车铺或修理厂门外后安装")
                 }
             }
             ForEach(d.vehicles) { car in
                 PanelRow(icon:gameSymbol(car.id),title:car.name,
-                         detail:"油箱 \(car.oil) L · 载货 \(car.count)/\(car.capacity)") {
+                         detail:"油箱 \(car.oil) L · 载货 \(car.count)/\(car.capacity)"+(car.count > 0 ? car.cargo.map { " · "+$0 } ?? "" : "")) {
                     game.travel("findVehicle",car.id)
                 }.accessibilityIdentifier("find_"+car.id)
-            }
-            if s.timber>0 || !s.part.isEmpty {
-                PanelRow(icon:"shippingbox",title:"手上货物",detail:[s.timber>0 ? "撑木 ×\(s.timber)" : "",s.part].filter{ !$0.isEmpty }.joined(separator:"、"))
             }
             PanelRow(icon:"house",title:"\(s.base)仓库",detail:"撑木 \(d.crate) 根 · 护板可挡 \(d.panels) 次")
             if s.baseNear {
@@ -874,7 +1163,7 @@ private struct BagPanel: View {
             }
             HStack(spacing:5) {
                 StreetButton(title:"吃罐头",icon:"fork.knife") { game.act("heal",true) }
-                    .disabled(s.life>=100 || (s.bag["food"] ?? 0)==0)
+                    .disabled((s.bag["food"] ?? 0)==0 || (s.life>=100 && (d.survival?.satiety ?? 100)>=99 && d.survival?.diet.contains("蛋白质")==true))
                 StreetButton(title:"用急救包 ×\(d.kits)",icon:"cross.case") { game.act("heal",false) }
                     .disabled(s.life>=100 || d.kits==0 || !s.baseNear)
             }
@@ -932,7 +1221,7 @@ private struct MaterialsPanel: View {
                         StreetButton(title:"装满",identifier:"fill_materials") { game.act("fillMaterials") }
                             .disabled(selected>=min(p.capacity,p.stock.values.reduce(0,+)))
                     }
-                    StreetButton(title:p.confirm,icon:p.confirm=="装入货舱" ? "shippingbox" : "backpack",primary:true,
+                    StreetButton(title:p.confirm,icon:p.satchel==true ? gameSymbol("satchel") : p.confirm=="装入货舱" ? "shippingbox" : "backpack",primary:true,
                                  identifier:"pack_materials") { game.act("pack") }
                         .disabled(selected==0)
                 }
@@ -948,13 +1237,25 @@ private struct RecordsPanel: View {
     var body: some View {
         let d=game.detail
         VStack(alignment:.leading,spacing:8) {
-            HStack(spacing:5) {
-                StreetButton(title:"住户动向",primary:chosen==0,identifier:"record_current") { chosen=0 }
-                ForEach(d.watch) { watch in
-                    StreetButton(title:"第\(nightWord(watch.day))夜",primary:chosen==watch.day,identifier:"record_night_\(watch.day)") { chosen=watch.day }
+            ScrollViewReader { reader in
+                ScrollView(.horizontal,showsIndicators:false) {
+                    HStack(spacing:5) {
+                        StreetButton(title:"住户动向",primary:chosen==0,identifier:"record_current") { chosen=0 }
+                        ForEach(d.watch) { watch in
+                            StreetButton(title:"第\(nightWord(watch.day))轮",primary:chosen==watch.day,identifier:"record_night_\(watch.day)") { chosen=watch.day }
+                                .id(watch.day)
+                        }
+                    }.fixedSize(horizontal:true,vertical:false)
+                }
+                .onAppear {
+                    if game.status.ending != nil, let latest=d.watch.last {
+                        chosen=latest.day
+                        reader.scrollTo(latest.day,anchor:.trailing)
+                    }
                 }
             }
             if let watch=d.watch.first(where:{$0.day==chosen}) {
+                if let relay=watch.relay, !relay.isEmpty { Explanation(relay) }
                 HStack {
                     streetCaption("住户").frame(maxWidth:.infinity,alignment:.leading)
                     streetCaption("门耐久").frame(width:86)
@@ -992,7 +1293,7 @@ private struct RecordsPanel: View {
                 streetCaption("街区手记").font(calligraphy(21)).padding(.top,4)
                 ForEach(Array(d.events.enumerated()),id:\.offset) { _, entry in
                     HStack(alignment:.top,spacing:8) {
-                        streetCaption("第\(nightWord(entry.day))天  \(entry.clock)").font(tabular(10)).foregroundStyle(StreetInk.accent)
+                        streetCaption("第\(nightWord(entry.day))轮  \(entry.clock)").font(tabular(10)).foregroundStyle(StreetInk.accent)
                         streetCaption(entry.text).font(.system(size:12)).foregroundStyle(StreetInk.muted)
                     }.padding(.vertical,3)
                 }

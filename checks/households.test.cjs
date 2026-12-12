@@ -5,7 +5,7 @@ const { join } = require("node:path");
 const vm = require("node:vm");
 
 const source = ["city.js","world.js", "equipment.js", "households.js"].map(file => readFileSync(join(__dirname, "..", file), "utf8"));
-const [S, H, G] = vm.runInNewContext(source.join("\n") + "\n;[Street, Households, Gear]");
+const [S, H, G, V, City] = vm.runInNewContext(source.join("\n") + "\n;[Street, Households, Gear, Transport, City]");
 function opening() {
   const s = S.fresh();
   H.initialize(s);
@@ -25,6 +25,86 @@ function allWood(s) {
     Object.values(s.sites).reduce((a,h) => a + h.stock, 0) +
     Object.values(b.people).reduce((n,a) => n + a.stock + a.pack, 0);
 }
+
+test("the street lamp clips its cone and nearby spill against seeded building footprints across a district edge", () => {
+  const s=opening();
+  const room=City.buildingsIn(City.make(s.citySeed).tiles.find(t=>t.x===6 && t.y===4))[0];
+  assert.ok(S.hasHandLamp("street"));
+  const lot=City.district(room.district), left=lot.origin.x+room.x, top=lot.origin.y+room.y, bottom=top+room.d;
+  const front=lot.origin.x+room.x+room.w;
+  const face=(x,y,target)=>Object.assign(s.p,{x,y,lampAngle:Math.atan2(target.y-y,target.x-x)});
+  const enemy={id:75,place:"street",x:front+.24,y:bottom-.75,hp:2}, fx={place:"street",targetId:75,targetPlace:"street",...enemy};
+  s.place="street";s.enemies=[enemy];
+  face(front-.70,bottom+.25,enemy);
+  assert.ok(S.dist(s.p,enemy)<2);
+  assert.equal(S.visibleFoes(s).length,0);assert.equal(S.visibleEffect(s,fx),false);
+  const polygon=S.hallPools(s).find(l=>l.color==="beam");
+  assert.ok(polygon.points.slice(1).every(([x,y])=>!(x>left+.0001 && x<front-.0001 && y>top+.0001 && y<bottom-.0001)));
+  face(front+.26,bottom+.25,enemy);
+  assert.equal(S.visibleFoes(s)[0],enemy);assert.ok(S.visibleEffect(s,fx));
+  s.p.lampAngle+=Math.PI;assert.equal(S.visibleFoes(s).length,0);
+  // Two points straddle a corner within the near light. A wall must still win.
+  enemy.x=front+.18;enemy.y=bottom-.28;face(front-.28,bottom+.18,enemy);
+  assert.equal(S.streetVisible(s,enemy),false);
+  const p={x:front-.7,y:lot.origin.y+City.bounds.north-.08};
+  assert.notEqual(City.tileAt(s.citySeed,p.x,p.y).id,lot.id);
+  assert.ok(City.buildingWalls(s.citySeed,p,4).some(([x,y,bx,by])=>x===left && y===top && bx===front && by===top));
+  enemy.x=front+.24;enemy.y=top+.95;face(p.x,p.y,enemy);
+  assert.ok(S.dist(s.p,enemy)<4);assert.equal(S.streetVisible(s,enemy),false);
+  try { S.setEdition("daylight");assert.equal(S.visibleFoes(s)[0],enemy);assert.equal(S.hallPools(s),null); }
+  finally { S.setEdition("evernight"); }
+});
+
+test("every generated room uses the walls of its floor plan for lamp discovery", () => {
+  const s=opening(), examples=new Map();
+  for (const room of City.make(s.citySeed).rooms.values()) examples.set(room.type,room);
+  assert.equal(examples.size,12);
+  const corners={home:[5.32,2.55],clinic:[7.05,2.84],garage:[5.54,2.62]};
+  const doorways={home:[6.04,1.76],clinic:[6.29,1.78],garage:[6.38,1.76]};
+  for (const room of examples.values()) {
+    s.place=room.id;
+    s.sites[room.id]=S.newSite(room);
+    const cabinets=H.objects(s).filter(mark=>mark.type==="loot");
+    const back=cabinets[1];
+    const faceFrom=([x,y])=>Object.assign(s.p,{x,y,lampAngle:Math.atan2(back.y-y,back.x-x)});
+    faceFrom([2.24,4.75]);
+    assert.ok(S.hallPools(s)?.length,room.type);
+    assert.ok(cabinets.every(c=>!S.hallVisible(s,c)),room.type);
+    faceFrom(corners[room.layout]);
+    assert.equal(S.hallVisible(s,back),false,room.type);
+    faceFrom(doorways[room.layout]);
+    assert.ok(S.hallVisible(s,back),room.type);
+    assert.ok(back.cupboard);
+    try {
+      S.setEdition("daylight");
+      faceFrom(corners[room.layout]);
+      assert.ok(cabinets.every(c=>S.hallVisible(s,c)),room.type);
+    } finally { S.setEdition("evernight"); }
+  }
+});
+
+test("each private storeroom occludes both stock targets and draws its owner's actual inventory", () => {
+  const s=opening();
+  s.place="annex";
+  for (const id of Object.keys(H.homes)) {
+    s.block.inside=id;
+    const owner=s.block.people[id];
+    const stockMarks=()=>H.objects(s).filter(o=>o.storageArt);
+    const [rack,bin]=stockMarks();
+    assert.equal(bin.owner,id);
+    assert.equal(bin.id,id+"-materials");
+    assert.equal(rack.storageArt,"side-rack-"+Math.min(6,owner.stock));
+    for (const m of [rack,bin]) {
+      Object.assign(s.p,{x:5.3,y:3.94,lampAngle:Math.atan2(m.y-3.94,m.x-5.3)});
+      assert.ok(S.dist(s.p,m)<2.27);
+      assert.equal(S.hallVisible(s,m),false,id);
+      Object.assign(s.p,{x:m.x+.16,y:m.y+.1});
+      assert.equal(S.hallVisible(s,m),true,id);
+    }
+    owner.stock=0;owner.workshop.stock={parts:2};
+    assert.deepEqual(Array.from(stockMarks(),m=>m.storageArt),["side-rack-0","side-bin-4"]);
+  }
+});
 
 test("a shared delivery unlocks the physical cart once, with both kinds of cargo surviving storage and relocation", () => {
   let s = opening();
@@ -67,13 +147,49 @@ test("a shared delivery unlocks the physical cart once, with both kinds of cargo
   s.p.x = S.byId.clinic.door;
   assert.ok(H.unloadCart(s));
   assert.equal(H.unloadCart(s), false);
-  assert.equal(s.part, "carried");
+  assert.equal(s.part, "stored");
+  assert.equal(s.partSite, "clinic");
   assert.equal(s.sites.home.stock, 3);
   assert.equal(s.sites.clinic.stock, 4);
   assert.equal(s.block.delivered, 4);
   assert.equal(s.block.freight.cart, 4);
   assert.equal(s.block.freight.part, "cart");
   assert.equal(allWood(s), initial);
+});
+
+test("the damper stays at its receiving address until collected or fitted", () => {
+  let s=opening();
+  G.initialize(s); V.initialize(s);
+  const gate=S.gate("home"), car=V.get(s,"sedan");
+  Object.assign(s.p,gate);
+  Object.assign(car,gate,{wood:1,damper:true,ready:true});
+  s.part="vehicle";
+  assert.ok(V.unload(s,car));
+  assert.equal(V.used(car),0);
+  assert.equal(H.woodRoom(s),3);
+  assert.ok(V.blocked(s,car,"load"));
+  assert.ok(G.hasDamper(s,s.sites.home));
+  assert.equal(H.takeStoredDamper(s),false);
+
+  s=JSON.parse(JSON.stringify(s)); H.initialize(s); G.initialize(s); V.initialize(s);
+  s.base=s.place="clinic";
+  assert.match(G.blocked(s,s.sites.clinic,"brace",1,true),/旧公寓/);
+  assert.equal(H.takeStoredDamper(s),false);
+  s.place="home"; s.block.haul=1;
+  assert.equal(H.takeStoredDamper(s),false);
+  s.block.haul=0;
+  assert.ok(H.takeStoredDamper(s));
+  assert.equal(H.takeStoredDamper(s),false);
+  assert.equal(s.part,"carried");
+  assert.equal(s.partSite,undefined);
+  assert.equal(H.woodRoom(s),0);
+  s.place="clinic"; H.deposit(s);
+  assert.equal(s.partSite,"clinic");
+  assert.equal(s.block.freight.part,"motor");
+  assert.ok(G.order(s,s.sites.clinic,"brace",1,true));
+  assert.equal(s.part,"used"); assert.equal(s.partSite,undefined);
+  assert.equal(G.order(s,s.sites.clinic,"brace",1,true),false);
+  assert.equal(H.takeStoredDamper(s),false);
 });
 
 test("time away from a guarded warehouse and undelivered freight do not count in the daylight receipt", () => {
@@ -98,6 +214,30 @@ test("time away from a guarded warehouse and undelivered freight do not count in
   s.day = 2; s.phase = "day"; H.dawn(s);
   assert.equal(s.block.freight.vacant, 0);
   assert.equal(night.freight.vacant, guardedAt);
+});
+
+test("siren deliveries count only unloaded goods at the receiving house", () => {
+  const s=opening(); G.initialize(s); V.initialize(s);
+  s.block.freight.foot=2; s.phase="night"; s.elapsed=0; H.dusk(s);
+  const watch=s.block.history.at(-1), car=V.get(s,"sedan"), gate=S.gate("home");
+  Object.assign(car,gate,{wood:1,damper:true,ready:true}); s.part="vehicle";
+  assert.equal(H.deliveredTimber(watch,"player"),2);
+  Object.assign(s.p,gate);
+  assert.ok(V.unload(s,car)); assert.equal(V.unload(s,car),"");
+  assert.equal(H.deliveredTimber(watch,"player"),3);
+  assert.equal(watch.freight.motor,0); assert.equal(watch.freight.part,null);
+  assert.equal(watch.nightLoads[0].carrier,"小轿车"); assert.equal(watch.nightLoads[0].damper,true);
+  assert.ok(G.order(s,s.sites.home,"brace",1,true));
+  assert.equal(watch.nightLoads.length,1);
+  s.base=s.place="clinic"; s.block.haul=2; H.deposit(s);
+  assert.equal(watch.nightLoads.at(-1).site,"clinic");
+  assert.equal(H.deliveredTimber(watch,"player"),3);
+  delete watch.nightLoads;
+  assert.equal(H.deliveredTimber(watch,"player"),2);
+  s.block.haul=1; H.deposit(s);
+  assert.equal(watch.partialNightLoads,true);
+  H.closeWatch(s); H.noteFreight(s,"player","foot",1);
+  assert.equal(watch.nightLoads.length,1);
 });
 
 test("a load belongs to precisely one pile, carrier or physical store, including after a save or interception", () => {
@@ -937,4 +1077,304 @@ test("searching requires physical arrival and a board carried into dusk reaches 
   const returned=s.block.events.find(e=>e.kind==="duDelivery"&&e.source==="home");
   assert.equal(returned.phase,"night");assert.equal(s.block.history[0].gates.du.tier,1);
   H.closeWatch(s);assert.equal(s.block.history[0].gates.du.endTier,2);
+});
+
+function rebuilding(day=4) {
+  const s=S.fresh();
+  s.campaign={mode:"story",projects:{}};
+  s.day=day; S.setCity(s.citySeed);
+  H.initialize(s); G.initialize(s); V.initialize(s); H.dawn(s);
+  s.place=s.base;
+  return s;
+}
+function untilCampaign(s,predicate,limit=240) {
+  for (let i=0;i<limit*25 && !predicate();i++) advance(s,.04);
+  assert.ok(predicate(),"Expected event during day "+s.day);
+}
+function nearbyAddress(s) {
+  const tile=City.make(s.citySeed).tiles.find(t=>t.x===7 && t.y===6);
+  const site=tile.buildings[0];
+  s.sites[site.id]=S.newSite(site);
+  G.initialize(s);
+  return site.id;
+}
+
+test("the clinic recruitment marker belongs to the original Lan while she is well and physically at home",()=>{
+  for(const s of [opening(),rebuilding(5)]) {
+    s.place="clinic";const lan=s.block.people.lan;
+    const marker=()=>H.objects(s).some(p=>p.type==="npc");
+    assert.ok(H.lanAtClinic(s));assert.ok(marker());
+    lan.mode="returning";assert.equal(H.lanAtClinic(s),false);assert.equal(marker(),false);
+    lan.mode="home";s.phase="night";assert.equal(marker(),false);
+    s.phase="day";
+    if(s.campaign){
+      lan.lifeState="wounded";assert.equal(marker(),false);
+      lan.lifeState="settled";lan.callSign="阿禾";assert.equal(marker(),false);
+    }
+  }
+});
+
+test("a keeper and a raider reach a relocated warehouse and its physical stock by road",()=>{
+  const s=rebuilding(), site=nearbyAddress(s), keeper=s.block.people.lan;
+  s.place="garage";s.base=site;s.recruited=true;
+  const target=S.gate(site),original={x:keeper.x,y:keeper.y};
+  s.sites[site].materials={wood:3,metal:1};
+  assert.ok(H.assign(s,true));
+  advance(s,1);
+  assert.equal(H.onPost(s),false);
+  assert.ok(S.dist(keeper,original)<=1.18);
+  untilCampaign(s,()=>H.onPost(s));
+  assert.ok(S.dist(keeper,target)<1);
+  s.place=site;
+  const before=keeper.workshop.stock.wood;
+  assert.ok(H.payGuard(s,"wood"));assert.equal(keeper.workshop.stock.wood,before);
+  assert.ok(H.assign(s,false));advance(s,2);
+  assert.equal(keeper.workshop.load.wood,1);
+  untilCampaign(s,()=>s.block.events.some(e=>e.kind==="guardPayHome"));
+  assert.equal(keeper.workshop.stock.wood,before+1);
+
+  const raid=rebuilding();raid.base=nearbyAddress(raid);raid.place="garage";
+  raid.sites[raid.base].materials={wood:3,metal:1};
+  raid.elapsed=40;raid.block.absent=7;
+  const man=raid.block.people.man;man.workshop.stock={};
+  advance(raid,.04);
+  assert.equal(man.mode,"prowling");
+  untilCampaign(raid,()=>man.mode==="taking");
+  assert.ok(S.dist(man,S.gate(raid.base,3.74))<.15);
+  untilCampaign(raid,()=>man.workshop.loadSource===raid.base);
+  assert.equal(H.materialCount(man.workshop.stock),0);
+  const taken={...man.workshop.load};
+  untilCampaign(raid,()=>man.mode==="home");
+  assert.deepEqual({...man.workshop.stock},taken);
+});
+
+test("unobserved theft only removes supplies; accepting a parcel or catching the raider creates a memory",()=>{
+  const s=rebuilding(3), a=s.block.people.qiao;
+  function intrude() {
+    s.place="annex"; s.block.inside="qiao";
+    Object.assign(a,{x:8.1,y:5.7,mode:"going"});a.workshop.stock={wood:2};
+    assert.deepEqual({...H.collectMaterials(s,"qiao-materials",{wood:1})},{wood:1});
+  }
+  intrude(); H.leaveRoom(s,false);
+  assert.equal(a.trust,0); assert.equal(a.workshop.stock.wood,1);
+  intrude();H.leaveRoom(s,true);
+  assert.equal(a.trust,-2);assert.equal(a.workshop.stock.wood,2);
+  s.place="street";Object.assign(s.p,H.entrance("qiao"));
+  assert.ok(H.receiveAid(s,"qiao",{metal:1,pads:1}));
+  assert.equal(a.medicine,0);assert.equal(a.trust,-2);
+  assert.deepEqual({...a.doorstep},{metal:1,pads:1});
+  Object.assign(a,H.entrance("qiao"),{mode:"home"});
+  advance(s,.04);
+  assert.equal(a.medicine,1);assert.equal(a.trust,-1);
+  assert.equal(a.doorstep.metal,undefined);
+  H.initialize(s);advance(s,.04);
+  assert.equal(s.block.events.filter(e=>e.kind==="aidHome").length,1);
+});
+
+test("after the old shed heist, Du picks his present shortage and leaves unneeded warehouse stock alone",()=>{
+  const s=rebuilding(5),a=s.block.people.du,store=s.sites[s.base];
+  s.place="garage";s.elapsed=45;s.block.absent=8;
+  a.woodRaidSite=s.base;a.stock=8;a.workshop.stock={wood:3};
+  store.materials={wood:4,metal:4};store.stock=7;
+  advance(s,.04);
+  assert.equal(a.mode,"prowling");
+  untilCampaign(s,()=>a.workshop.loadSource===s.base);
+  assert.deepEqual({...a.workshop.load},{metal:1});
+  assert.deepEqual({...store.materials},{wood:4,metal:3});
+  assert.equal(store.stock,7);assert.equal(a.workshop.stock.metal,undefined);
+  untilCampaign(s,()=>a.mode==="home");
+  assert.equal(a.workshop.stock.metal,1);
+});
+
+test("sealed parcels occupy bag and cart space and a received spare circuit protects only the home watch",()=>{
+  const circuit={parcelSlots:holder=>holder.mail?.length || 0,nightPower:()=>null,houseCircuit:(_s,id)=>id==="man"};
+  const h=vm.runInNewContext(source.join("\n")+"\n;Households",{Rebuild:circuit});
+  const s=rebuilding(12);
+  s.place="street";s.campaign.mail=[{id:"pump-gasket"}];s.block.materialBag={wood:1};
+  assert.equal(h.bagSpace(s),0);
+  assert.deepEqual({...h.materialOffer(s,"yard-materials")},{});
+  s.block.cart={...s.p,pushing:false,wood:2,mail:[{id:"relay"},{id:"freight-strap"}]};
+  assert.equal(h.cartSpace(s),0);
+  s.block.haul=1;assert.equal(h.hitchCart(s),false);
+  s.block.cart.mail.pop();assert.ok(h.hitchCart(s));
+  assert.equal(h.woodRoom(s),0);assert.equal(h.collect(s,"west"),0);
+  assert.equal(s.block.cart.wood,3);
+  s.phase="night";s.elapsed=0;h.dusk(s);
+  const row=s.block.history.at(-1).gates.man,a=s.block.people.man;
+  const braceStock=a.stock;
+  const hit=i=>{row.next=i;s.elapsed=h.impactAt(s.day,i,"man",s);h.tick(s,0,()=>{});};
+  hit(2);assert.equal(row.lampBlocks,1);assert.equal(row.repelled,1);assert.equal(a.stock,braceStock);
+  a.levels.door=3;hit(9);assert.equal(row.lampBlocks,1);assert.equal(row.repelled,2);
+  a.x+=3;a.mode="returning";hit(2);
+  assert.equal(row.lampBlocks,1);assert.equal(a.stock,braceStock-1);
+});
+
+test("a parcel-only handcart and a mixed load unload at the actual door and the old shelf stays recoverable after a move",()=>{
+  const project=readFileSync(join(__dirname,"..","campaign.js"),"utf8");
+  const [street,h,gear,motor,rebuild]=vm.runInNewContext([...source,project].join("\n")+"\n;[Street,Households,Gear,Transport,Rebuild]");
+  for (const timber of [0,1]) {
+    const seed=2824574420,s=street.fresh(seed);
+    street.setCity(seed);s.campaign=rebuild.create();s.day=5;s.place="street";
+    h.initialize(s);gear.initialize(s);motor.initialize(s);
+    s.delivery.status="shared";h.offerCart(s);
+    const cart=s.block.cart, get="letter-get-5",sourcePoint=rebuild.target(s,get,"en");
+    Object.assign(s.p,sourcePoint);Object.assign(cart,sourcePoint,{pushing:true,wood:timber});
+    if(timber)s.part="cart";
+    assert.match(rebuild.perform(s,get,"en"),/collected/i);
+    const summary=rebuild.parcelLabel(cart,"en"),parcel={...cart.mail[0]};
+    assert.ok(summary);assert.equal(h.unloadCart(s),false);
+    const old=s.base,gate=street.gate(old),stored=s.sites[old].stock;
+    Object.assign(s.p,gate);
+    assert.equal(h.unloadCart(s),false);assert.equal(s.sites[old].stock,stored);
+    Object.assign(cart,gate);assert.ok(h.unloadCart(s));
+    assert.equal(cart.pushing,false);assert.equal(cart.wood,0);assert.equal(cart.mail.length,0);
+    assert.deepEqual({...s.sites[old].mail[0]},parcel);
+    assert.equal(s.sites[old].stock,stored+timber);
+    if(timber)assert.equal(s.partSite,old);
+    assert.equal(s.block.events.filter(e=>e.kind==="parcelStored").length,1);
+    assert.equal(h.unloadCart(s),false);
+    s.base="garage";const pickup=rebuild.target(s,get,"en");
+    assert.ok(street.dist(pickup,gate)<.5);
+    assert.ok(street.dist(pickup,street.gate(s.base))>2);
+    Object.assign(s.p,pickup);assert.match(rebuild.perform(s,get,"en"),/collected/i);
+    assert.equal(s.sites[old].mail.length,0);assert.equal(s.sites.garage.mail,undefined);
+    assert.ok(street.dist(rebuild.target(s,"letter-keep-5","en"),street.gate(s.base))<.5);
+  }
+});
+
+test("a city forager debits the same seeded depot as the player on pickup and only spends the load at home",()=>{
+  let s=rebuilding(),a=s.block.people.du;
+  for (const other of Object.values(s.block.people)) {
+    other.cityTrips=3; other.trips=2;other.workshop.nextTrip=1000;
+  }
+  a.workshop.stock={};a.cityTrips=0;a.supplyAt=0;
+  advance(s,.04);
+  assert.equal(a.mode,"supplyRun");
+  const depot=a.supplyPoint.id;
+  assert.equal(s.transport.depotTaken[depot],undefined);
+  const stock=V.depotStock(s,V.depotAt(s,depot));
+  untilCampaign(s,()=>a.mode==="atDepot");
+  assert.equal(s.transport.depotTaken[depot],undefined);
+  s=JSON.parse(JSON.stringify(s));H.initialize(s);V.initialize(s);a=s.block.people.du;
+  untilCampaign(s,()=>a.workshop.loadSource===depot);
+  const acquired={...a.workshop.load};
+  assert.equal(H.materialCount(acquired),2);
+  assert.equal(H.materialCount(a.workshop.stock),0);
+  assert.deepEqual({...s.transport.depotTaken[depot]},acquired);
+  assert.equal(H.materialCount(V.depotStock(s,V.depotAt(s,depot))),H.materialCount(stock)-2);
+  untilCampaign(s,()=>a.mode==="home");
+  assert.deepEqual({...a.workshop.stock},acquired);
+});
+
+test("a broken neighboring gate leaves time for first aid and a newcomer must walk into a real vacancy",()=>{
+  let s=rebuilding(6),a=s.block.people.man;
+  s.phase="night";s.elapsed=0;H.dusk(s);a.hp=0;H.closeWatch(s);
+  assert.equal(a.lifeState,"wounded");
+  s.day++;s.phase="day";H.dawn(s);
+  s.place="street";Object.assign(s.p,H.entrance("man"));
+  const second=JSON.parse(JSON.stringify(s));
+  assert.equal(H.exchange(s,"man","aid"),false);
+  s.bag.pads=1;assert.ok(H.exchange(s,"man","aid"));
+  assert.equal(a.lifeState,"settled");assert.equal(a.medicine,0);assert.equal(s.bag.pads,0);
+  s=second;a=s.block.people.man;s.day++;H.dawn(s);
+  assert.equal(a.lifeState,"departing");
+  assert.ok(H.visibleActor(a));
+  assert.ok(H.receiveAid(s,"man",{metal:2}));
+  assert.equal(a.doorstep.metal,2);
+  untilCampaign(s,()=>a.lifeState==="vacant");
+  assert.equal(H.visibleActor(a),false);
+  const departure={x:a.x,y:a.y}, remnants={...a.workshop.stock};
+  s.campaign={...s.campaign,mode:"endless",completedDay:15};s.day=17;s.elapsed=0;H.dawn(s);
+  assert.equal(a.lifeState,"vacant");
+  s.day=18;H.dawn(s);H.dawn(s);
+  assert.equal(s.block.newcomerCount,1);assert.equal(a.lifeState,"arriving");
+  assert.deepEqual({x:a.x,y:a.y},departure);
+  assert.deepEqual({...a.workshop.stock},remnants);
+  assert.notEqual(H.nameOf(s,"man"),"小满");
+  untilCampaign(s,()=>a.lifeState==="settled");
+  assert.ok(S.dist(a,H.entrance("man"))<.2);
+  assert.equal(a.trust,0);
+  assert.equal(a.workshop.stock.metal,(remnants.metal || 0)+2);
+  assert.equal(s.block.departures[0].name,"小满");
+  assert.equal(s.block.history[0].gates.man.name,"小满");
+});
+
+test("the final watch treats a resident once using signed home medicine before the ending checks the surviving alliance",()=>{
+  const s=rebuilding(15),{man,lan,du,qiao}=s.block.people;
+  for(const a of [man,lan,du,qiao])a.hp=0;
+  man.trust=2;man.medicine=3;
+  lan.medicine=0;
+  du.medicine=3;du.x+=5;du.mode="returning";
+  qiao.medicine=0;qiao.doorstep={pads:2};qiao.medicalPack=1;
+  s.phase="night";s.elapsed=0;H.dusk(s);H.closeWatch(s);H.closeWatch(s);
+  const gates=s.block.history.at(-1).gates;
+  for(const a of [man,lan,du,qiao]){
+    assert.equal(gates[a.id].endHp,0);
+    assert.equal(gates[a.id].endStatus,a.lifeState);
+    const events=Array.from(s.block.events.filter(e=>e.owner===a.id),e=>e.kind);
+    assert.deepEqual(events,a===man ? ["residentWounded","residentRecovered"] : ["residentWounded"]);
+  }
+  assert.equal(man.lifeState,"settled");assert.equal(man.medicine,2);
+  assert.equal(lan.lifeState,"wounded");assert.equal(du.lifeState,"wounded");assert.equal(du.medicine,3);
+  assert.equal(qiao.lifeState,"wounded");assert.equal(qiao.doorstep.pads,2);assert.equal(qiao.medicalPack,1);
+  assert.equal(H.endingKind(s),"together");
+});
+
+test("only an ally within reach can rescue or accompany the player, and the original door keeps its watch result",()=>{
+  const s=rebuilding(5), elsewhere=nearbyAddress(s);
+  const a=s.block.people.man;a.trust=2;
+  s.phase="night";s.elapsed=0;s.place="home";H.dusk(s);
+  s.p.hp=0;a.medicine=1;
+  assert.equal(H.escort(s),"man");assert.ok(H.rescue(s));assert.equal(s.p.hp,22);assert.equal(a.medicine,0);
+  s.p.hp=0;assert.equal(H.rescue(s),false); s.p.hp=22;
+  const old=s.sites.home;old.hp=0;old.stock=1;
+  assert.equal(H.evacuate(s,elsewhere),"man");s.base=elsewhere;
+  const newSite=s.sites[elsewhere];newSite.hp=71;newSite.stock=3;
+  assert.ok(H.absorb(s,"player"));
+  assert.notEqual(a.x,S.gate(elsewhere).x);
+  untilCampaign(s,()=>S.dist(a,S.gate(elsewhere))<.2);
+  H.closeWatch(s);
+  const watch=s.block.history.at(-1);
+  assert.equal(watch.gates.player.endHp,0);assert.equal(watch.gates.player.endStock,1);
+  assert.equal(watch.gates.player.spent,0);assert.equal(watch.evacuation.spent,1);
+  assert.equal(watch.evacuation.endStock,2);assert.equal(watch.evacuation.endHp,71);
+  assert.equal(H.endingKind(s),"together");
+  a.trust=0;assert.equal(H.endingKind(s),"apart");
+  Object.values(s.block.people).forEach(n=>{n.lifeState="vacant";});
+  assert.equal(H.endingKind(s),"alone");
+});
+
+test("a settler who reaches a vacant home after dark does not replay the attacks from before arrival",()=>{
+  const s=rebuilding(18),a=s.block.people.man;
+  s.campaign.mode="endless";s.campaign.completedDay=15;
+  a.lifeState="vacant";a.mode="empty";
+  H.dawn(s);assert.equal(a.lifeState,"arriving");
+  s.phase="night";s.elapsed=0;H.dusk(s);
+  const row=s.block.history.at(-1).gates.man;
+  untilCampaign(s,()=>a.lifeState==="settled");
+  assert.ok(row.next>=3);
+  assert.equal(row.spent,0);assert.equal(row.repelled,0);
+  const next=H.impactAt(s.day,row.next,"man",s);
+  const hp=a.hp,stock=a.stock;
+  advance(s,Math.min(.5,(next-s.elapsed)/2));
+  assert.equal(a.hp,hp);assert.equal(a.stock,stock);
+});
+
+test("endless saves keep the campaign and sixty recent ledgers without undercounting a failed or reloaded watch",()=>{
+  let s=rebuilding(15);s.campaign.mode="endless";s.campaign.completedDay=15;
+  s.block.history=Array.from({length:75},(_,n)=>({day:n+1,closed:true}));
+  s.block.events=[{day:12,kind:"relationship"},{day:16,kind:"raidStopped"},{day:17,kind:"homeRepair"},{day:76,kind:"allyRescue"}];
+  assert.equal(H.watchCount(s),75);
+  s.day=76;s.phase="night";s.elapsed=0;H.dusk(s);
+  assert.equal(H.watchCount(s),75);
+  s.p.hp=0;H.closeWatch(s);H.closeWatch(s);
+  assert.equal(H.watchCount(s),76);
+  assert.equal(s.block.history.length,75);assert.equal(s.block.archivedWatches,1);
+  assert.equal(s.block.history.some(w=>w.day===16),false);
+  assert.deepEqual(Array.from(s.block.events,e=>e.day),[12,17,76]);
+  s=JSON.parse(JSON.stringify(s));H.initialize(s);assert.equal(H.watchCount(s),76);
+  s.day=77;s.elapsed=0;H.dusk(s);H.closeWatch(s);
+  assert.equal(H.watchCount(s),77);
+  assert.equal(s.block.history.filter(w=>w.day<=15).length,15);
+  assert.equal(s.block.history.filter(w=>w.day>15).length,60);
 });

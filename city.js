@@ -195,6 +195,17 @@ const City = (() => {
   }
   const buildingsIn = tile => tile.hub ? hubBuildings : tile.buildings;
   const point = (tile,p) => ({x:tile.origin.x+p.x,y:tile.origin.y+p.y});
+  function buildingWalls(seed,position,radius) {
+    const walls=[];
+    for (const tile of nearby(seed,position,Math.ceil(radius/width),Math.ceil(radius/height))) {
+      for (const b of buildingsIn(tile)) {
+        const x=tile.origin.x+b.x,y=tile.origin.y+b.y,right=x+b.w,front=y+b.d;
+        if (right<position.x-radius || x>position.x+radius || front<position.y-radius || y>position.y+radius) continue;
+        walls.push([x,y,right,y],[right,y,right,front],[x,front,right,front],[x,y,x,front]);
+      }
+    }
+    return walls;
+  }
   function tileAt(seed,x,y) {
     const tx=Math.floor((x-bounds.west)/width)+middle;
     const ty=Math.floor((y-bounds.north)/height)+middle;
@@ -311,7 +322,7 @@ const City = (() => {
   }
 
   // Shared isometric artwork. World vertices are projected by Canvas or SpriteKit.
-  function art(tile,sideDoors=[]) {
+  function art(tile,sideDoors=[],daylight=false) {
     const terrain=[], scenery=[], line="#465349", paving="#dedbca", road="#a8ad9c";
     let faces=terrain;
     function poly(points,fill,stroke=line) { faces.push({points,fill,stroke}); }
@@ -355,6 +366,12 @@ const City = (() => {
     }
     if (tile.links.n || tile.links.s)
       for(const x of [6.57,9.74]) for(let i=0;i<6;i++) plane(x,4.14+0.42*i,0.46,0.15,"#e8e5d4",0.02);
+    // Shallow gutter water breaks up the roadway between the few working lamps.
+    if (!daylight) for (const [px,py] of [[left+2.6+tile.variant*.19,4.23],[right-2.7-tile.variant*.13,6.49]]) {
+      poly([[px-.7,py,.018],[px-.34,py-.08,.018],[px+.75,py-.04,.018],[px+1.12,py+.04,.018],
+        [px+.53,py+.12,.018],[px-.48,py+.09,.018]],"#718481",null);
+      plane(px-.27,py,.54,.018,"#adb8ad",.019);
+    }
     const court=tile.zone===2 ? "#dedaca" : tile.zone===3 ? "#bfc4af" : "#b8c3a5";
     for(const x of [1.48,11.28]) {
       plane(x,8.0,3.75,2.08,court,0.02);
@@ -398,8 +415,9 @@ const City = (() => {
         for(let j=0;j<Math.max(2,Math.floor(w/0.83));j++) {
           const xx=x+0.19+j*0.81;
           if (xx+0.55>x+w || (story===0 && Math.abs(xx+0.22-door)<0.54)) continue;
-          front(xx,eps,z,0.52,0.42,"#9db6ad");
-          front(xx+0.26,eps+0.002,z,0.025,0.42,"#5f766e",null);
+          front(xx,eps,z,0.52,0.42,daylight ? "#9db6ad" : "#41535c");
+          if (!daylight) front(xx+.018,eps+.001,z+.39,.48,.025,"#819199",null);
+          front(xx+0.26,eps+0.002,z,0.025,0.42,daylight ? "#5f766e" : "#59666a",null);
         }
       }
       if (b.look==="bay") front(x+0.19,eps+0.008,0.12,Math.min(0.97,w/4),0.9,"#91a59a");
@@ -520,6 +538,6 @@ const City = (() => {
     }
     return hit;
   }
-  return {size,bounds,junction,defaultSeed,seedValue,newSeed,make,district,building,valid,route,tileAt,nearby,point,
+  return {size,bounds,junction,defaultSeed,seedValue,newSeed,make,district,building,valid,route,tileAt,nearby,point,buildingWalls,
     walkable,crossing,buildingsIn,survey,surveyLabel,atlas,art,buildingAt,vehicleArt};
 })();

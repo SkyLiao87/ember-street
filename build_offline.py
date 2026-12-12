@@ -17,13 +17,18 @@ def inline_asset(path, mime):
 
 def build(destination):
     html = (ROOT / "index.html").read_text()
-    for filename in ("street-day.webp", "street-night.webp"):
-        html = html.replace(f'src="assets/{filename}"',
-                            f'src="{inline_asset(ROOT / "assets" / filename, "image/webp")}"')
+    def embed_illustration(match):
+        image = inline_asset(ROOT / "assets" / match[1], "image/webp")
+        return f'src="{image}"'
+
+    html = re.sub(r'src="assets/([\w-]+\.webp)"', embed_illustration, html)
     css = (ROOT / "style.css").read_text()
     css = css.replace('url("assets/street-items.svg")',
                       f'url("{inline_asset(ROOT / "assets/street-items.svg", "image/svg+xml")}")')
     html = html.replace('<link rel="stylesheet" href="style.css" />', f"<style>\n{css}</style>")
+    daylight = (ROOT / "daylight.css").read_text()
+    html = html.replace('<link rel="stylesheet" id="daylightStyle" href="daylight.css" media="not all" />',
+                        '<style id="daylightStyle" media="not all">'+daylight+'</style>')
     tags = re.findall(r'<script defer src="([^"]+)"></script>', html)
     scripts = []
     for name in tags:

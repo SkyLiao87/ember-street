@@ -3,18 +3,21 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
-    <meta name="theme-color" content="#233831" />
+    <meta name="theme-color" content="#10191f" />
     <title data-zh="余烬街">Ember Street</title>
     <link
       rel="icon"
       href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Crect width='40' height='40' rx='5' fill='%23263831'/%3E%3Ccircle cx='25' cy='13' r='8' fill='%23d88c54'/%3E%3Cpath d='m6 27 8-14 8 14m-5 0 8-11 9 11' fill='none' stroke='%23faf1d8' stroke-width='2'/%3E%3C/svg%3E"
     />
     <link rel="stylesheet" href="style.css" />
+    <link rel="stylesheet" id="daylightStyle" href="daylight.css" media="not all" />
     <script defer src="localization.js"></script>
     <script defer src="city.js"></script>
     <script defer src="world.js"></script>
     <script defer src="equipment.js"></script>
+    <script defer src="survival.js"></script>
     <script defer src="households.js"></script>
+    <script defer src="campaign.js"></script>
     <script defer src="icons.js"></script>
     <script defer src="watch-audio.js"></script>
     <script defer src="paint.js"></script>
@@ -23,8 +26,9 @@
   <body>
     <section id="front" class="front" data-view="loading" aria-label="Ember Street" data-zh-aria-label="余烬街">
       <div class="front-scene" aria-hidden="true">
-        <img id="frontDay" src="assets/street-day.webp" alt="" fetchpriority="high" />
-        <img id="frontNight" src="assets/street-night.webp" alt="" />
+        <img id="frontDay" src="assets/west-bank.webp" alt="" fetchpriority="high" />
+        <img id="frontNight" hidden src="assets/street-night.webp" alt="" />
+        <img id="breachArt" hidden src="assets/breached-door.webp" alt="" />
       </div>
       <div id="loadingScreen" class="front-loading" role="status">
         <span class="front-emblem" data-icon="brand" aria-hidden="true"></span>
@@ -36,11 +40,12 @@
         <div class="front-menu-inner">
           <div class="front-signature"><span class="front-emblem" data-icon="brand" aria-hidden="true"></span><span>EMBER STREET</span></div>
           <h1 id="frontTitle">余烬街</h1>
-          <p class="front-premise">白天搜寻，入夜守住家门。</p>
+          <p class="front-premise">西岸没有日出。警报停时出门，警报响时守门。</p>
           <p class="front-save" id="frontSave" hidden></p>
           <div class="front-actions">
             <button id="frontContinue" class="front-primary" data-front="resume" hidden></button>
             <button id="frontNew" class="front-primary" data-front="new">开始生存 <span data-icon="arrow" aria-hidden="true"></span></button>
+            <button id="frontClassic" class="front-primary front-secondary" data-front="classic">西岸围城</button>
           </div>
           <div class="front-tools">
             <button data-front="help">生存指南</button>
@@ -52,14 +57,35 @@
       <section id="introScreen" class="front-intro" aria-labelledby="introTitle" hidden>
         <div class="intro-caption">
           <div>
-            <p class="intro-time">第一天 <span>08:00</span></p>
+            <p class="intro-time">第一轮 <span>08:00</span></p>
             <h2 id="introTitle">西岸街区</h2>
-            <p class="intro-objective">天黑前，把物资带回据点。</p>
+            <p class="intro-objective">警报响前，把物资带回据点。</p>
           </div>
           <button id="introSkip" class="front-ghost" data-front="skip">跳过开场 <span data-icon="arrow" aria-hidden="true"></span></button>
         </div>
       </section>
     </section>
+    <template id="chapterImages">
+      <img data-art="day-cover" src="assets/street-day.webp" alt="">
+      <img data-art="night-cover" src="assets/west-bank.webp" alt="">
+      <img data-art="day-breach" src="assets/street-night.webp" alt="">
+      <img data-art="night-breach" src="assets/breached-door.webp" alt="">
+      <img data-art="day-ending-alone" src="assets/day-ending-alone.webp" alt="">
+      <img data-art="day-campaign-freight" src="assets/day-campaign-freight.webp" alt="">
+      <img data-art="day-ending-apart" src="assets/day-ending-apart.webp" alt="">
+      <img data-art="day-campaign-power" src="assets/day-campaign-power.webp" alt="">
+      <img data-art="day-ending-together" src="assets/day-ending-together.webp" alt="">
+      <img data-art="day-campaign-water" src="assets/day-campaign-water.webp" alt="">
+      <img data-art="clinic-unloading" src="assets/clinic-unloading.webp" alt="">
+      <img data-art="garage-toolbox" src="assets/garage-toolbox.webp" alt="">
+      <img data-art="brute-at-gate" src="assets/brute-at-gate.webp" alt="">
+      <img data-art="campaign-water" src="assets/campaign-water.webp" alt="">
+      <img data-art="campaign-freight" src="assets/campaign-freight.webp" alt="">
+      <img data-art="campaign-power" src="assets/campaign-power.webp" alt="">
+      <img data-art="ending-together" src="assets/ending-together.webp" alt="">
+      <img data-art="ending-apart" src="assets/ending-apart.webp" alt="">
+      <img data-art="ending-alone" src="assets/ending-alone.webp" alt="">
+    </template>
     <div class="app" inert>
       <header class="mast">
         <div class="brand">
@@ -71,12 +97,13 @@
         </div>
         <div class="clock-group">
           <span class="phase-ico" id="phaseIcon"></span>
-          <div><small id="dayTag">DAY 01 / 03</small><strong id="phaseText">第一天 · 白昼</strong></div>
+          <div><small id="dayTag">CYCLE 01 / 03</small><strong id="phaseText">第一轮 · 搜寻</strong><strong id="phaseShort">搜寻</strong></div>
           <div class="watch">
             <b id="clock">08:00</b><span class="watch-track"><i id="timeFill"></i></span>
           </div>
         </div>
         <div class="mast-tools">
+          <button class="iconbtn body-button" id="bodyButton" title="身体与补给" aria-label="身体与补给"><span id="healthyIcon" data-icon="fitness"></span><span id="mutationIcon" data-icon="mutation" hidden></span><b id="bodyBadge" hidden></b></button>
           <button class="iconbtn" id="sound" title="开启声音" aria-label="开启声音"></button
           ><button class="iconbtn" id="help" title="生存指南" aria-label="生存指南"></button
           ><button class="iconbtn" id="pause" title="暂停" aria-label="暂停"></button>
@@ -93,6 +120,7 @@
             <div class="map-kicker"><i></i><span id="region">WEST BANK</span></div>
             <h2 id="sceneName">西岸街区</h2>
             <div class="submap" id="mapSub">街区地图</div>
+            <small id="cabinetCondition" class="cabinet-condition" hidden></small>
             <div id="qiaoTag" class="qiao-tag" hidden><strong>东库货签</strong><span id="qiaoBin"></span><small id="qiaoActivity"></small></div>
           </div>
           <div class="compass" aria-hidden="true"><span>N</span><i></i></div>
@@ -105,9 +133,11 @@
           <div id="transition" class="transition" aria-live="polite"></div>
           <div id="toast" class="toast" role="status"></div>
           <div class="road-controls">
+            <div id="relayHud" class="route-hud relay-hud" hidden><span data-icon="lamp" aria-hidden="true"></span><span id="relayStatus" aria-live="polite" aria-atomic="true"></span><button type="button" id="relayAction"></button></div>
+            <div id="shiftHud" class="route-hud shift-hud" hidden><span data-icon="tools" aria-hidden="true"></span><span id="shiftProgress" aria-live="off" aria-atomic="true"></span><button type="button" id="shiftStop">收工</button></div>
             <div id="routeHud" class="route-hud" hidden><span id="routeName"></span><button id="routeStop" title="停止导航" aria-label="停止导航">×</button></div>
             <div id="vehicleHud" class="vehicle-hud" hidden>
-              <div><span data-icon="fuel" aria-hidden="true"></span><b id="vehicleOil"></b></div>
+              <div><b id="vehicleModel"></b><span class="drive-stat" title="油箱"><span data-icon="fuel"></span><span class="item-name">油箱 </span><b id="vehicleOil"></b></span><span class="drive-stat" title="载货"><span data-icon="crate"></span><span class="item-name">载货 </span><b id="vehicleLoad"></b></span></div>
               <button type="button" id="vehicleQuiet" aria-pressed="false" title="切换低噪慢行，地图会更新用时"><span data-icon="sound" aria-hidden="true"></span><span id="vehicleMode"></span></button>
             </div>
           </div>
@@ -117,7 +147,7 @@
               ><span><i class="danger"></i>感染者</span>
             </div>
             <div class="map-buttons">
-              <button id="places" title="打开城市地图（M）">地图</button
+              <button id="places" title="打开城市地图（M）" aria-label="打开城市地图（M）"><span data-icon="foldedMap"></span></button
               ><button id="zoomOut" aria-label="缩小" title="缩小">−</button
               ><button id="zoomReset" aria-label="重置视野" title="重置视野">1×</button
               ><button id="zoomIn" aria-label="放大" title="放大">+</button>
@@ -141,7 +171,7 @@
           </nav>
           <section id="materialPicker" class="material-picker" aria-labelledby="pickTitle" aria-describedby="pickPlan" tabindex="-1" hidden>
             <div class="pick-heading"><strong id="pickTitle"></strong><button id="pickClose" aria-label="收起选料">×</button></div>
-            <div id="pickPlan" class="pick-plan"></div>
+            <div class="pick-plan"><span id="pickSatchel" data-icon="satchel" aria-hidden="true" hidden></span><span id="pickPlan"></span></div>
             <div id="pickDanger" class="pick-danger" role="status" hidden></div>
             <div id="pickKinds" class="pick-kinds"></div>
             <div class="pick-controls"><span id="pickCount" aria-live="polite"></span><button id="pickFull" class="secondary" hidden>装满</button><button id="pickConfirm" class="primary">装入料袋</button></div>

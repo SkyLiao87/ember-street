@@ -6,6 +6,7 @@ const Art = (() => {
   const imgs = {},
     cache = new Map();
   for (const n of [
+    "hand-beam",
     "cottage",
     "park-lamp",
     "park-bench",
@@ -274,8 +275,8 @@ const Art = (() => {
   }
   function windowF(x, y, z, w = 0.55, h = 0.65, lit = false) {
     front(x - 0.04, y, z - 0.05, w + 0.08, h + 0.1, "#d9d1b8");
-    front(x, y + 0.008, z, w, h, lit ? "#ddbe7a" : "#879c94", ink, 1.4);
-    front(x + 0.04, y + 0.011, z + h * 0.5, w - 0.08, h * 0.4, lit ? "#edce92" : "#b7c8b7", null);
+    front(x, y + 0.008, z, w, h, lit ? "#ddbe7a" : (Street.daylight() ? "#879c94" : "#34454f"), ink, 1.4);
+    front(x + 0.04, y + 0.011, z + h * 0.5, w - 0.08, h * 0.4, lit ? "#edce92" : (Street.daylight() ? "#b7c8b7" : "#4d6069"), null);
     wl(
       [
         [x + w / 2, y + 0.02, z],
@@ -295,8 +296,8 @@ const Art = (() => {
     box(x - 0.075, y - 0.015, w + 0.15, 0.1, z - 0.068, 0.07, "#e4dfc8", "#c1bda6", "#afa88f", ink, 0.9);
   }
   function windowS(x, y, z, w = 0.55, h = 0.65) {
-    side(x, y, z, w, h, "#869990", ink, 1.5);
-    side(x + 0.015, y + 0.04, z + h * 0.5, w - 0.08, h * 0.43, "#aab8a8", null);
+    side(x, y, z, w, h, (Street.daylight() ? "#869990" : "#37454d"), ink, 1.5);
+    side(x + 0.015, y + 0.04, z + h * 0.5, w - 0.08, h * 0.43, (Street.daylight() ? "#aab8a8" : "#53616a"), null);
     wl(
       [
         [x + 0.02, y + w / 2, z],
@@ -1018,7 +1019,49 @@ const Art = (() => {
     sprite("park-lamp", 6.14, 7.29, 18);
     sprite("cart-furniture-4", 12.4, 7.42, 48);
   }
-  function room(siteId, s) {
+  function drawPatrolCache({x,y,kind}) {
+    if (kind==="chart") {
+      for (const dx of [-.32,.24]) box(x+dx,y-.28,.07,.29,0,.39,"#9f8565","#877158","#74634f",ink,.9);
+      box(x-.39,y-.4,.78,.46,.39,.07,"#b19b77","#8d785d","#80715b",ink,1.1);
+      ground(x-.29,y-.33,.39,.27,"#ddceaa",.47,ink,.8);
+      wl([[x-.24,y-.13,.475],[x-.15,y-.25,.475],[x-.04,y-.17,.475],[x+.05,y-.26,.475]],"#587f74",1.3);
+      box(x+.16,y-.29,.09,.19,.47,.06,"#e7d8b8","#bbab86","#8b775b",ink,.8);
+      return;
+    }
+    const medical=kind==="medical", spare=kind==="spare", h=spare ? .32 : .57;
+    box(x-.37,y-.46,.74,.43,.025,h,medical ? "#b4c6b6" : spare ? "#a3afb0" : "#cbaa83",
+      medical ? "#7f9b8c" : spare ? "#75878b" : "#aa8361",medical ? "#697e71" : spare ? "#626e75" : "#8a6e53");
+    front(x-.3,y-.022,.09,.6,h-.1,medical ? "#93aa98" : spare ? "#909e9f" : "#b69370");
+    if (medical) {
+      front(x-.16,y-.017,.19,.07,.19,"#ece4c9");
+      front(x-.22,y-.016,.25,.19,.07,"#ece4c9");
+    } else {
+      wl([[x-.2,y-.014,h*.78],[x-.09,y-.014,h*.46],[x+.03,y-.014,h*.78]],"#ede0bd",1.7);
+    }
+    front(x+.17,y-.012,h*.42,.065,.09,"#ddd0ac");
+  }
+  function drawCupboard(x,y,kind) {
+    if (kind.startsWith("patrol-")) { drawPatrolCache({x,y,kind:kind.slice(7)}); return; }
+    const empty=kind==="empty";
+    const c = empty ? "#b6b5a0" : "#b09a72";
+    box(x - 0.33, y - 0.52, 0.69, 0.38, 0.02, 0.46, empty ? "#ceccb5" : "#d5ba91", c, "#958c70");
+    front(x - 0.22, y - 0.133, 0.1, 0.48, 0.23, empty ? "#aaa991" : "#c4ac85");
+    wl(
+      [
+        [x - 0.05, y - 0.122, 0.25],
+        [x + 0.1, y - 0.122, 0.25],
+      ],
+      ink,
+      2,
+    );
+    if (!empty)
+      box(x - 0.15, y - 0.38, 0.19, 0.13, 0.48, 0.09, "#e4d1a7", "#baab84", "#a39470", ink, 0.65);
+    if (kind==="wrap" || kind==="medical") {
+      const [px,py]=P(x+0.14,y-0.3,0.49);
+      wrapProp(px,py,kind==="wrap"?1:3);
+    }
+  }
+  function room(siteId, s, bakeCupboards) {
     const id = Street.layout(siteId), type = City.building(siteId)?.type;
     const site = s.sites[siteId];
     const l = Street.layouts[id],
@@ -1083,6 +1126,16 @@ const Art = (() => {
       windowGuard(x,0.077,0.44,0.8,0.58,levels.window);
     }
     for (const y of [1.2, 3.48]) windowS(0.03, y, 0.46, 0.8, 0.52);
+    if (!Street.daylight()) {
+      // A single exposed cable leads to the work light in each dark room.
+      const bx=l.bench[0];
+      wl([[.24,.088,.18],[.24,.088,1.08],[bx-.22,.088,1.08],[bx-.09,.088,.99],[bx,.23,1.05]],"#555c59",1.5);
+      front(.14,.094,.36,.19,.29,"#6e746f",ink,0.8);
+      for (const offset of [0,.16,.29]) {
+        const px=7.06+offset;
+        wl([[px,.082,1.16],[px-.035,.082,.97],[px+.02,.082,.89-offset]],"#9da298",1.1);
+      }
+    }
     // Rear furniture leaves the door openings and routes between the rooms visible.
     if (id === "home") {
       box(0.3, 0.23, 1.28, 0.52, 0.05, 0.44, "#b49b74", "#9e8b6e", "#897b60");
@@ -1222,32 +1275,9 @@ const Art = (() => {
         ellipse(p[0], p[1] - 0.5, 5, 1.9, "#a8ac93", ink, 0.8);
       }
     }
-    for (const [ax, ay, bx, by] of Street.walls(siteId)) {
-      const w = Math.max(0.085, bx - ax + 0.06),
-        d = Math.max(0.085, by - ay + 0.06);
-      box(ax - 0.035, ay - 0.035, w, d, 0.025, 0.42, "#e1dbc4", "#b3baa0", "#a9b39a", ink, 1.2);
-      box(ax - 0.035, ay - 0.035, 0.085, 0.085, 0.44, 0.32, "#cec6af", "#b5ac92", "#a3a78c", ink, 1);
-    }
-    for (const [index, [x, y]] of l.points.entries()) {
-      const empty = site.looted[index],
-        c = empty ? "#b6b5a0" : "#b09a72";
-      box(x - 0.33, y - 0.52, 0.69, 0.38, 0.02, 0.46, empty ? "#ceccb5" : "#d5ba91", c, "#958c70");
-      front(x - 0.22, y - 0.133, 0.1, 0.48, 0.23, empty ? "#aaa991" : "#c4ac85");
-      wl(
-        [
-          [x - 0.05, y - 0.122, 0.25],
-          [x + 0.1, y - 0.122, 0.25],
-        ],
-        ink,
-        2,
-      );
-      if (!empty)
-        box(x - 0.15, y - 0.38, 0.19, 0.13, 0.48, 0.09, "#e4d1a7", "#baab84", "#a39470", ink, 0.65);
-      if (!empty && ((!type && id==="home" && index===1) || ((!type && id==="clinic" || type==="pharmacy") && index===0))) {
-        const [px,py]=P(x+0.14,y-0.3,0.49);
-        wrapProp(px,py,id==="home"?1:3);
-      }
-    }
+    drawPartitions(siteId);
+    if (bakeCupboards) for (const [index,[x,y]] of l.points.entries())
+      drawCupboard(x,y,Street.cupboardArt(siteId,index,site.looted[index]));
     const [wx, wy] = l.bench;
     box(wx - 0.43, wy - 0.48, 0.83, 0.43, 0.04, 0.45, "#af9672", "#968568", "#827963");
     box(wx - 0.48, wy - 0.51, 0.93, 0.48, 0.49, 0.07, "#c6ae85", "#ab9575", "#8e8268");
@@ -1327,6 +1357,19 @@ const Art = (() => {
       return { x: (a * vy - b * vx) / d, y: (b * ux - a * uy) / d };
     },
   };
+  function drawPartitions(place) {
+    for (const [ax,ay,bx,by] of Street.walls(place)) {
+      const w=Math.max(.085,bx-ax+.06), d=Math.max(.085,by-ay+.06);
+      box(ax-.035,ay-.035,w,d,.025,.42,"#e1dbc4","#b3baa0","#a9b39a",ink,1.2);
+      box(ax-.035,ay-.035,.085,.085,.44,.32,"#cec6af","#b5ac92","#a3a78c",ink,1);
+    }
+  }
+  function sideRack(count) {
+    for (const x of [5.08,7.43]) box(x,0.46,0.12,0.67,0,1.12,"#bdab85","#9c8d6b","#897f64");
+    for (const z of [0.17,0.8]) box(5.02,0.43,2.58,0.74,z,0.1,"#cdb58d","#a9956e","#8d8064");
+    for (let i=0;i<Math.min(6,count);i++)
+      planks(5.18+(i%3)*.68,1.12,.28+Math.floor(i/3)*.62,.55,.22);
+  }
   function sideRoom(id) {
     const tone = { man: "#a27661", lan: "#7a998a", du: "#9c9270", qiao: "#8795a0" }[id];
     box(-0.12,-0.12,8.9,5.64,-0.27,0.27,"#ded4b7","#b6ad92","#9ca78d",ink,2);
@@ -1340,18 +1383,17 @@ const Art = (() => {
     box(0.45,0.44,1.8,0.86,0,0.3,"#b4a384","#9b9078","#95896f");
     box(0.49,0.46,1.63,0.78,0.3,0.1,tone,tone,"#8f947d");
     box(0.59,0.52,0.44,0.56,0.4,0.12,"#e6dec6","#cec6af","#c3bea7");
-    for (const x of [5.08,7.43]) box(x,0.46,0.12,0.67,0,1.12,"#bdab85","#9c8d6b","#897f64");
-    for (const z of [0.17,0.8]) box(5.02,0.43,2.58,0.74,z,0.1,"#cdb58d","#a9956e","#8d8064");
+    drawPartitions("annex");
     textFace(6.28,0.175,1.21,Households.homes[id].name + "的仓",12,"#475c4c");
     sprite("chair",0.66,2.32,36);
     for (const [x,w] of [[0,1.63],[2.91,5.7]]) box(x,5.32,w,0.11,0,0.2,"#d9d0b5","#b6ac91","#a5a385");
     ground(1.68,5.33,1.17,0.29,"#c8b58e",0.04,ink);
     box(8.62,0,0.1,5.39,0,0.2,"#d8d1b6","#c0b79a","#acaa90");
   }
-  function sheet(s) {
+  function sheet(s, bakeCupboards=!Street.darkHall(s)) {
     const id = s.place,
       site = s.sites[id],
-      key = id + (id === "annex" ? s.block.inside : "") + (site ? site.looted.join("") + site.lamp + "/" + site.levels.wall + "/" + site.levels.window : "");
+      key = (Street.daylight() ? "day/" : "dark/") + id + (id === "annex" ? s.block.inside : "") + (site ? (bakeCupboards ? site.looted.join("") : "") + site.lamp + "/" + site.levels.wall + "/" + site.levels.window : "");
     if (cache.has(key)) return cache.get(key);
     const cvs = document.createElement("canvas"),
       ratio = 1.45;
@@ -1365,7 +1407,7 @@ const Art = (() => {
     ctx.lineCap = "round";
     interior = !Street.outdoor(id);
     if (id === "annex") sideRoom(s.block.inside);
-    else if (interior) room(id,s);
+    else if (interior) room(id,s,bakeCupboards);
     else street();
     ctx = prior;
     const result = { cvs, ratio };
@@ -1375,7 +1417,7 @@ const Art = (() => {
   }
   const cityLayers=new Map();
   function cityBitmaps(tile,seed,night) {
-    const key=tile.id+"/"+seed+"/"+night;
+    const key=tile.id+"/"+seed+"/"+(Street.daylight() ? night ? "night" : "day" : "dark");
     if (cityLayers.has(key)) {
       const layer=cityLayers.get(key);
       cityLayers.delete(key);
@@ -1398,15 +1440,14 @@ const Art = (() => {
       ctx.translate(-x,-y);
       ctx.lineJoin="round";
       for(const face of projected) poly(face.points,face.fill,face.stroke,1);
-      if(night) {
+      if (night && Street.daylight()) {
         ctx.globalCompositeOperation="source-atop";
-        ctx.fillStyle="#263d4b75";
-        ctx.fillRect(x,y,w,h);
+        ctx.fillStyle="#263d4b75"; ctx.fillRect(x,y,w,h);
       }
       ctx=prior;
       return {cvs,x,y,w,h};
     }
-    const art=City.art(tile,tile.hub ? Object.values(Households.homes) : []);
+    const art=City.art(tile,tile.hub ? Object.values(Households.homes) : [],Street.daylight());
     const layer={terrain:raster(art.terrain),scenery:art.scenery.map(({faces,...item})=>({...item,...raster(faces)}))};
     cityLayers.set(key,layer);
     if (cityLayers.size>36) cityLayers.delete(cityLayers.keys().next().value);
@@ -1415,7 +1456,7 @@ const Art = (() => {
   function drawTerrain(s,pr,night) {
     const minX=-pr.ox/pr.scale,minY=-pr.oy/pr.scale;
     const maxX=minX+pr.w/pr.scale,maxY=minY+pr.h/pr.scale;
-    ctx.fillStyle=night ? "#818f84" : "#cdd3ba";
+    ctx.fillStyle=Street.daylight() ? (night ? "#818f84" : "#cdd3ba") : "#a0aba4";
     ctx.fillRect(minX,minY,maxX-minX,maxY-minY);
     const {west,east,north,south}=City.bounds;
     const props=[];
@@ -1461,52 +1502,66 @@ const Art = (() => {
       if(px+pw<0 || py+ph<0 || px>w || py>h) return;
       c.fillStyle=color; c.fillRect(px,py,pw,ph);
     };
-    c.fillStyle="#f0f0e3"; c.fillRect(0,0,w,h);
-    rect(atlas,"#e3e8d6");
-    rect(atlas.river,"#88b1ad");
-    for (const road of atlas.roads) rect(road,"#f7f3e4");
-    const plots=["#aebda0","#d4b996","#b9aaa0","#a2afad","#95b4a7"];
+    c.fillStyle="#132028"; c.fillRect(0,0,w,h);
+    rect(atlas,"#202f37");
+    rect(atlas.river,"#273e4a");
+    for (const road of atlas.roads) rect(road,"#52616a");
+    const plots=["#354b4a","#4b463d","#47404b","#384853","#304850"];
     for (const plot of atlas.plots) rect(plot,plots[plot.zone]);
+    if (state.linenAlternate?.length) {
+      c.beginPath(); state.linenAlternate.forEach((p,i)=>i?c.lineTo(...at(p)):c.moveTo(...at(p)));
+      c.strokeStyle=state.selected.linenLane==="cut" ? "#8ab0a7" : "#c59772";
+      c.lineWidth=1.5; c.setLineDash([2,4]); c.stroke(); c.setLineDash([]);
+    }
     if(state.preview.length>1 && state.seconds>0) {
       c.beginPath();
       state.preview.forEach((p,i)=>i?c.lineTo(...at(p)):c.moveTo(...at(p)));
       c.lineCap="round"; c.lineJoin="round";
-      c.strokeStyle="#fff9e9"; c.lineWidth=5; c.stroke();
-      c.strokeStyle="#396c54"; c.lineWidth=2.5; c.setLineDash([5,4]); c.stroke(); c.setLineDash([]);
+      c.strokeStyle="#101b20"; c.lineWidth=5; c.stroke();
+      c.strokeStyle=state.selected?.linenLane==="cut" ? "#e4ae78" : "#9bd6be"; c.lineWidth=2.5; c.setLineDash([5,4]); c.stroke(); c.setLineDash([]);
     }
     function dot(p,r,color) {
       const [x,y]=at(p);
       c.beginPath(); c.arc(x,y,r,0,Math.PI*2);
-      c.fillStyle=color; c.fill(); c.strokeStyle="#fff9e9"; c.lineWidth=1.5; c.stroke();
+      c.fillStyle=color; c.fill(); c.strokeStyle="#d7e1dc"; c.lineWidth=1.5; c.stroke();
     }
     function pin(p,color) {
       const [x,y]=at(p);
       c.beginPath(); c.moveTo(x,y+2); c.lineTo(x-5,y-4); c.lineTo(x,y-10); c.lineTo(x+5,y-4); c.closePath();
-      c.fillStyle=color; c.fill(); c.strokeStyle="#fff9e9"; c.lineWidth=1.3; c.stroke();
+      c.fillStyle=color; c.fill(); c.strokeStyle="#d7e1dc"; c.lineWidth=1.3; c.stroke();
     }
-    pin(state.home,"#7b633c");
-    for (const p of state.pins) pin(p,"#ac5537");
-    for (const o of state.stations || []) dot({x:o.x,y:o.y-4/scale},4.1,o.available ? "#a96c35" : "#aaa692");
+    pin(state.home,"#dbad73");
+    for (const p of state.pins) pin(p,"#d88163");
+    for (const work of state.works || []) pin(work,work.online ? "#447a66" : "#b17c42");
+    for (const stop of state.patrol || []) pin(stop,"#548a80");
+    if (state.alleyTinSpot) {
+      const [px,py]=at(state.alleyTinSpot);
+      c.fillStyle="#293b3a"; c.strokeStyle="#f1ca97"; c.lineWidth=1.5;
+      c.fillRect(px-4,py-6,8,7); c.strokeRect(px-4,py-6,8,7);
+      c.beginPath(); c.ellipse(px,py-6,4,1.8,0,0,Math.PI*2); c.fill(); c.stroke();
+    }
+    for (const o of state.stations || []) dot({x:o.x,y:o.y-4/scale},4.1,o.available ? "#cd9459" : "#aaa692");
     for (const depot of state.depots) {
       const [px,py]=at(depot);
-      c.fillStyle=depot.count ? "#768766" : "#aaa692";
+      c.fillStyle=depot.count ? "#9eac87" : "#aaa692";
       c.fillRect(px-3.5,py-7.5,7,7);
-      c.strokeStyle="#fff9e9"; c.lineWidth=1;
+      c.strokeStyle="#d7e1dc"; c.lineWidth=1;
       c.strokeRect(px-3.5,py-7.5,7,7);
     }
-    for (const car of state.vehicles) dot({x:car.x,y:car.y-4/scale},4.4,"#527181");
-    dot(state.position,5.1,"#295d47");
+    for (const car of state.vehicles) dot({x:car.x,y:car.y-4/scale},4.4,"#81a8bb");
+    dot(state.position,5.1,"#79c9ae");
     if (state.seconds>0 || state.selected.id) {
       const [px,py]=at(state.selected);
       c.beginPath(); c.arc(px,py,10,0,Math.PI*2);
-      c.strokeStyle="#aa5839"; c.lineWidth=2; c.stroke();
+      c.strokeStyle="#e0a17b"; c.lineWidth=2; c.stroke();
     }
     return {x,y,scale};
   }
   function actor(p, type, t, move = false, dir = 1, elite = false, pose, gear) {
     const [a, b] = P(p.x, p.y),
+      runner = type === "foe" && p.fast,
       big = elite ? 1.38 : 1,
-      step = move ? Math.sin(t * 10 + p.x) * 2.2 : 0;
+      step = move ? Math.sin(t * (runner ? 14 : 10) + p.x) * (runner ? 3 : 2.2) : 0;
     ctx.save();
     ctx.translate(a, b);
     ctx.scale(big * (interior ? 1.16 : 1), big * (interior ? 1.16 : 1));
@@ -1525,7 +1580,8 @@ const Art = (() => {
       ctx.scale(1, pose.height);
     }
     ctx.scale(dir < 0 ? -1 : 1, 1);
-    const jacket = pose?.flash || (hero ? "#bd7147" : npc ? "#658a79" : type === "porter" ? "#80585a" : elite ? "#80655a" : "#87916f"),
+    if (runner) ctx.transform(1,0,-0.16,0.94,0,0);
+    const jacket = pose?.flash || (hero ? "#bd7147" : npc ? "#658a79" : type === "porter" ? "#80585a" : elite ? "#80655a" : runner ? "#a77a57" : "#87916f"),
       pants = hero ? "#485d57" : "#606d58";
     if (type === "sleep") {
       ellipse(0, -3, 11.4, 4.5, "#8c9577", ink, 1.2);
@@ -1608,6 +1664,10 @@ const Art = (() => {
         "#dfb381",
         1.2,
       );
+    }
+    if (runner) {
+      line([[-4.5,-15],[1,-17]],"#ebd7ae",1.3);
+      line([[-4.5,-12],[1,-14]],"#ebd7ae",1.3);
     }
     if (dead) {
       if (elite && p.windup > 0) {
@@ -1717,7 +1777,7 @@ const Art = (() => {
     ctx.restore();
   }
   const vehicleFaces=new Map();
-  function drawVehicle(car,night) {
+  function drawVehicle(car) {
     const [cx,cy]=P(car.x,car.y);
     ellipse(cx,cy+1,car.id==="truck" ? 61 : 51,13,"#393f3340");
     if (car.driving) ellipse(cx,cy,42,15,null,"#eadcba",2);
@@ -1730,9 +1790,33 @@ const Art = (() => {
       });
       poly(points,face.fill,face.stroke,1.1);
     }
-    if (night && car.driving) {
+    if (car.driving) {
       const [x,y]=P(car.x+0.91,car.y+0.19,0.30);
       ellipse(car.dir<0 ? 2*cx-x : x,y,7,3,"#f1d69d",null);
+    }
+  }
+  function drawCivicWork(point,t) {
+    const {id,x,y,online}=point, light=online ? "#f5cf7f" : "#bbaa93";
+    box(x-.46,y-.29,.86,.54,0,.14,"#d4cbb2","#aa9e86","#938e7c");
+    if (id==="water") {
+      box(x-.35,y-.19,.52,.36,.15,.4,"#9eb7a2","#7d9d90","#66867d");
+      const [px,py]=P(x+.18,y+.10,.49);
+      ellipse(px,py,12,16,"#a9bcaa","#4c675e",2);
+      for (let i=0;i<4;i++) {
+        const a=i*Math.PI/2+(online && !motionReduced() ? t*1.7 : 0);
+        line([[px,py],[px+10*Math.cos(a),py+13*Math.sin(a)]],"#516e62",2.4);
+      }
+      ellipse(px,py,3,3,light,ink);
+    } else if (id==="freight") {
+      planks(x-.32,y+.10,.18,.66,.13);
+      if (online) sprite("crate-wood",x+.18,y-.08,30,.19);
+    } else {
+      box(x-.30,y-.15,.6,.35,.15,.6,"#a7b5a0","#819885","#697f77");
+      for (const dx of [-.16,.06,.24]) {
+        const [px,py]=P(x+dx,y,.80);
+        line([[px,py],[px,py-10]],"#4c5951",2);
+        ellipse(px,py-5,3.8,1.9,light,ink,1);
+      }
     }
   }
   function drawDayFind(s) {
@@ -1747,7 +1831,7 @@ const Art = (() => {
       } else planks(drop.x - 0.18, drop.y + 0.12, 0.32, 0.5, 0.25);
     }
     const o = Street.dayOpportunity(s);
-    if (!o || o.place !== s.place) return;
+    if (!o || o.place !== s.place || !Street.hallVisible(s,o)) return;
     if (o.id === "supply") {
       sprite("cart-furniture-4", o.x, o.y + 0.25, 60);
       sprite("crate-wood", o.x - 0.19, o.y, 19, 0.24);
@@ -1869,11 +1953,87 @@ const Art = (() => {
       ctx.fillRect(q[0] - w / 2, q[1] - 1, (w * site.hp) / site.max, 2);
     }
   }
+  const lightMap=document.createElement("canvas");
+  function nightLighting(s,pr,dpi) {
+    const w=pr.w,h=pr.h, scale=.5;
+    if (lightMap.width!==Math.ceil(w*scale) || lightMap.height!==Math.ceil(h*scale)) {
+      lightMap.width=Math.ceil(w*scale);
+      lightMap.height=Math.ceil(h*scale);
+    }
+    const mask=lightMap.getContext("2d");
+    mask.setTransform(lightMap.width/w,0,0,lightMap.height/h,0,0);
+    mask.globalCompositeOperation="source-over";
+    const lamps=Street.lightSources(s), pools=Street.hallPools(s,lamps);
+    mask.fillStyle=interior ? "#060b11" : "#263640";
+    mask.fillRect(0,0,w,h);
+    if (!interior) {
+      const focus=pr.screen(s.p.x,s.p.y,0), radius=Math.max(w,h)*.61;
+      const falloff=mask.createRadialGradient(focus.x,focus.y,radius*.14,focus.x,focus.y,radius);
+      falloff.addColorStop(0,"#08101800"); falloff.addColorStop(1,"#08101895");
+      mask.fillStyle=falloff; mask.fillRect(0,0,w,h);
+    }
+    mask.globalCompositeOperation="lighten";
+    mask.save();
+    const zoom=pr.scale;
+    // Light is cast on the horizontal plane at hand height.
+    if (interior) mask.transform(69*zoom,24*zoom,-55*zoom,35*zoom,pr.ox,pr.oy-18*zoom);
+    else mask.transform(51*zoom,17*zoom,-38*zoom,25*zoom,pr.ox,pr.oy-12*zoom);
+    for (const pool of pools) {
+      const {x,y,radius,points}=pool;
+      const color={near:"224,207,167",beam:"250,231,184",bulb:"164,125,83",cold:"101,145,151"}[pool.color];
+      if (pool.color!=="sight") mask.save();
+      mask.beginPath();
+      points.forEach(([px,py],i)=>i ? mask.lineTo(px,py) : mask.moveTo(px,py));
+      mask.closePath(); mask.clip();
+      if (pool.color==="sight") {
+        if (interior) mask.fillStyle="#151f29";
+        else {
+          const sky=mask.createRadialGradient(x,y,0,x,y,radius);
+          sky.addColorStop(0,"#42545f"); sky.addColorStop(.55,"#384951"); sky.addColorStop(1,"#33444d00");
+          mask.fillStyle=sky;
+        }
+        mask.fillRect(x-radius,y-radius,2*radius,2*radius);
+        continue;
+      }
+      if (pool.color==="beam" && imgs["hand-beam"].naturalWidth) {
+        mask.translate(x,y); mask.rotate(pool.angle);
+        mask.drawImage(imgs["hand-beam"],0,-radius,radius,radius*2);
+        mask.restore(); continue;
+      }
+      const gradient=mask.createRadialGradient(x,y,0,x,y,radius);
+      gradient.addColorStop(0,"rgb("+color+")");
+      gradient.addColorStop(.55,"rgba("+color+",.83)");
+      gradient.addColorStop(1,"rgba("+color+",0)");
+      mask.fillStyle=gradient; mask.fillRect(x-radius,y-radius,2*radius,2*radius);
+      mask.restore();
+    }
+    mask.restore();
+    ctx.save();ctx.setTransform(dpi,0,0,dpi,0,0);
+    ctx.globalCompositeOperation="multiply";
+    ctx.drawImage(lightMap,0,0,w,h);
+    ctx.restore();
+    // The bulb and its narrow reflection are emissive; furniture catches only the spill.
+    for (const lamp of lamps) {
+      if (lamp.kind==="hand" || lamp.visible===false) continue;
+      const [x,y]=P(lamp.x,lamp.y,lamp.z), amber=lamp.kind==="amber";
+      const halo=ctx.createRadialGradient(x,y,0,x,y,12);
+      halo.addColorStop(0,amber ? "#ffb154b8" : "#a8cfceb8");
+      halo.addColorStop(1,amber ? "#ff9f3f00" : "#8bc5c800");
+      ctx.fillStyle=halo;ctx.fillRect(x-12,y-12,24,24);
+      line([[x-4,y-4],[x+4,y-2]],"#111b20",2);
+      ellipse(x,y,3.2,1.8,amber ? "#ffda9d" : "#c8e3dd");
+      if (!interior) {
+        const [gx,gy]=P(lamp.x+.02,lamp.y+.45);
+        for (let i=0;i<3;i++) line([[gx-i*2.7-3,gy+i*2.6],[gx-i*2.7+4-i,gy+i*2.6+1]],
+          amber ? "#d39a644b" : "#afccc445",1.3);
+      }
+    }
+  }
   function background(w, h, night) {
-    ctx.fillStyle = night ? "#65776c" : "#eeedde";
+    ctx.fillStyle = Street.daylight() ? (night ? "#65776c" : "#eeedde") : "#4a555e";
     ctx.fillRect(0, 0, w, h);
     ctx.lineWidth = 0.7;
-    ctx.strokeStyle = night ? "#a1ac9825" : "#93a18225";
+    ctx.strokeStyle = Street.daylight() ? (night ? "#a1ac9825" : "#93a18225") : "#7d8a9619";
     const g = 48;
     for (let x = -h * 2; x < w + h * 2; x += g) {
       ctx.beginPath();
@@ -1888,10 +2048,10 @@ const Art = (() => {
     for (let i = 0; i < 140; i++) {
       const x = seed(i + 850) * w,
         y = seed(i + 602) * h;
-      ctx.fillStyle = night ? "#c5ceb536" : "#83927940";
+      ctx.fillStyle = Street.daylight() ? (night ? "#c5ceb536" : "#83927940") : "#9eacb532";
       ctx.fillRect(x, y, 1.2, 0.9);
     }
-    ctx.strokeStyle = night ? "#bbc8ac44" : "#8a987a50";
+    ctx.strokeStyle = Street.daylight() ? (night ? "#bbc8ac44" : "#8a987a50") : "#7d909d44";
     for (const [x, y] of [
       [16, 14],
       [w - 16, 14],
@@ -1925,6 +2085,28 @@ const Art = (() => {
     const lane = (id % 5 - 2) * spread;
     return { ...p, x: p.x + lane * 0.13, y: p.y - lane * 0.10 };
   }
+  function infectedMark(e,s,pr) {
+    if (e.relayOwner) {
+      const [px,py]=P(e.x,e.y,0), size=4/pr.scale, y=py-32-size;
+      poly([[px,y-size],[px+size,y],[px,y+size],[px-size,y]],"#f5cf83","#554d3c",1/pr.scale);
+    }
+    if (s.field.lure?.targets.includes(e.id) || e.returningTin) {
+      const [px, py] = P(e.x, e.y, 0.91);
+      const zoom=interior ? 1 : Math.max(1,1/pr.scale);
+      ctx.font = "bold "+(11*zoom)+"px sans-serif"; ctx.textAlign = "center";
+      const heard=GameText.text(e.returningTin ? "折返" : "循声");
+      ctx.lineWidth = 3*zoom; ctx.strokeStyle = Street.daylight() ? "#f3ebd5" : "#182421"; ctx.strokeText(heard, px, py - 5*zoom);
+      ctx.fillStyle = Street.daylight() ? "#365b43" : "#f2dfad"; ctx.fillText(heard, px, py - 5*zoom);
+    }
+    if (e.hp < e.max || e.elite) {
+      const q = P(e.x, e.y);
+      const bar = q[1] - (e.elite ? (e.windup > 0 ? (interior ? 63 : 55) : 44) : 34);
+      ctx.fillStyle = "#4d574a";
+      ctx.fillRect(q[0] - 7, bar, 14, 2.6);
+      ctx.fillStyle = "#d79b78";
+      ctx.fillRect(q[0] - 7, bar, (14 * e.hp) / e.max, 2.6);
+    }
+  }
   function groundRing(point, radius) {
     return Array.from({ length: 36 }, (_, i) => {
       const a = (2 * Math.PI * i) / 36;
@@ -1933,6 +2115,7 @@ const Art = (() => {
   }
   const cueColors = {
     hit: ["#383b32", "#fff0cc"],
+    bow: ["#2f4840", "#d9f4d8"],
     defeat: ["#344a3f", "#e4efca"],
     gate: ["#4b3c2d", "#f6dbab"],
     charge: ["#572c2a", "#ffddb1"],
@@ -1961,6 +2144,9 @@ const Art = (() => {
     } else if (kind === "charge") {
       poly([[icon, -5], [icon + 5, 5], [icon - 5, 5]], null, light, 1.2);
       line([[icon, -1.5], [icon, 1.9]], light, 1.2);
+    } else if (kind === "bow") {
+      line([[icon - 4, 0], [icon + 4, 0], [icon + 1, -3]], light, 1.4);
+      line([[icon + 4, 0], [icon + 1, 3]], light, 1.4);
     } else if (kind === "gate") {
       line([[icon - 3, -4], [icon + 3, -4], [icon + 3, 4], [icon - 3, 4], [icon - 3, -4]], light, 1.2);
       line([[icon - 3, -1], [icon + 3, -1]], light, 1.1);
@@ -2149,7 +2335,8 @@ const Art = (() => {
       }
       const rise = motionReduced() ? 0 : (1 - remaining) * (f.kind ? 8 : 16);
       const size = f.kind ? Math.max(14, 11 / projection.scale) : 14;
-      const labelY = y - (gate ? 16 : f.side ? 33 : f.elite ? 46 : 33) - rise;
+      const bowOffset = f.source === "bow" && f.kind === "hit" ? size + 8 : 0;
+      const labelY = y - (gate ? 16 : f.side ? 33 : f.elite ? 46 : 33) - rise - bowOffset;
       ctx.globalAlpha = Math.min(1, remaining * 3);
       ctx.fillStyle = f.color || "#753e29";
       ctx.strokeStyle = "#f4e9ce";
@@ -2187,11 +2374,22 @@ const Art = (() => {
       const hits = fx.filter((f) => f.kind === kind && (f.side || Street.dist(f, door) < 1.05));
       const f = hits.findLast((f) => f.elite || f.source === "player") || hits.at(-1);
       if (!f) continue;
-      const defeated = kind === "defeat";
+      if (kind === "hit") {
+        const partner = hits.findLast((other) => other.targetId === f.targetId &&
+          (other.source === "bow") !== (f.source === "bow"));
+        const melee = f.source === "bow" ? partner : f;
+        const arrow = f.source === "bow" ? f : partner;
+        const top = Math.min(y - 36 * gap, belowCues), left = x - 62 * gap;
+        if (melee) cueTag([melee.side, melee.label].filter(Boolean).join(" "), left, top,
+          "hit", Math.min(1, melee.time / 0.12));
+        if (arrow) cueTag([arrow.side, arrow.label].filter(Boolean).join(" "), left,
+          top - (melee ? 23 * Math.max(1, 1 / projection.scale) : 0), "bow", Math.min(1, arrow.time / 0.12));
+        continue;
+      }
       const count = hits.filter((item) => item.side === f.side && !item.elite).length;
-      const label = defeated && !f.elite && count > 1 ? "击退 ×" + count : f.label;
-      cueTag([f.side, label].filter(Boolean).join(" "), x + (defeated ? 82 : -62) * gap,
-        Math.min(y + (defeated ? 23 : -36) * gap, belowCues), kind, Math.min(1, f.time / 0.12));
+      const label = !f.elite && count > 1 ? "击退 ×" + count : f.label;
+      cueTag([f.side, label].filter(Boolean).join(" "), x + 82 * gap,
+        Math.min(y + 23 * gap, belowCues), kind, Math.min(1, f.time / 0.12));
     }
   }
   function draw(canvas, s, v) {
@@ -2210,19 +2408,22 @@ const Art = (() => {
     projection.sync(w, h, s.place, v.zoom, s.p, s.citySeed, v.t);
     const night = s.phase === "night",
       pr = projection;
-    if (interior) background(w,h,night);
+    if (Street.darkHall(s)) {
+      ctx.fillStyle="#000";
+      ctx.fillRect(0,0,w,h);
+    } else if (interior) background(w,h,night);
     ctx.save();
     ctx.translate(pr.ox, pr.oy);
     ctx.scale(pr.scale, pr.scale);
     const scenery=interior ? [] : drawTerrain(s,pr,night);
     if (interior) ctx.drawImage(sheet(s).cvs,-466,-245,1500,840);
-    if (night) {
+    if (night && Street.daylight()) {
       if (interior) {
         ctx.fillStyle="#293a4a62";
         ctx.fillRect(-pr.ox/pr.scale,-pr.oy/pr.scale,w/pr.scale,h/pr.scale);
       }
       const g=Street.gate(s.base,3.55), c=interior ? P(2.24,4.86) : P(g.x,g.y,0.18),
-        rr = s.sites[s.base].lamp ? 100 : 60;
+        rr = s.sites[s.base].lamp || s.campaign?.power==="base" ? 100 : 60;
       if (!interior || s.place === s.base) {
         const grad = ctx.createRadialGradient(...c, 1, ...c, rr);
         grad.addColorStop(0, "#ffe3a18c");
@@ -2232,12 +2433,15 @@ const Art = (() => {
       }
     }
     if (s.place === "annex") {
-      const box=Households.bins[s.block.inside];
-      if (box) materialCrate(box,s.block.people[s.block.inside].workshop.stock);
-      const count = s.block.people[s.block.inside].stock;
-      for (let i = 0; i < Math.min(count,6); i++)
-        planks(5.18 + (i % 3) * 0.68,1.12,0.28 + Math.floor(i / 3) * 0.62,0.55,0.22);
-    } else if (interior) drawGate(s, v.t, Street.building(s.place));
+      const owner=s.block.people[s.block.inside], bin=Households.bins[owner.id];
+      if (Street.hallVisible(s,Households.shelf)) sideRack(owner.stock);
+      if (bin && Street.hallVisible(s,bin)) materialCrate(bin,owner.workshop.stock);
+    } else if (interior) {
+      if (Street.darkHall(s)) for (const [i,[x,y]] of Street.layouts[Street.layout(s.place)].points.entries()) {
+        if (Street.hallVisible(s,{x,y})) drawCupboard(x,y,Street.cupboardArt(s.place,i,s.sites[s.place].looted[i]));
+      }
+      drawGate(s,v.t,Street.building(s.place));
+    }
     else if (s.place === "street") {
       materialCrate(Households.yard,s.block.yard);
       for (const [id,p] of Object.entries(Households.piles)) {
@@ -2246,11 +2450,16 @@ const Art = (() => {
           planks(p.x - 0.39,p.y + 0.12,0.03 + row * 0.105,0.81,0.12);
       }
     }
+    const stop=Gear.patrolMark(s);
+    if (stop && Street.hallVisible(s,stop)) drawPatrolCache(stop);
     const salvage=Street.salvage(s);
-    if(salvage?.place===s.place) {
+    if(salvage?.place===s.place && Street.hallVisible(s,salvage)) {
       sprite("crate-wood",salvage.x,salvage.y-0.28,32);
       const [px,py]=P(salvage.x,salvage.y-0.28,0.37);
       wrapProp(px,py,4);
+    }
+    for (const arrow of Gear.linenChalk(s)) {
+      line(arrow.points.map(p=>P(p.x,p.y,.018)),arrow.lane==="drain" ? "#87958c" : arrow.lane==="cut" ? "#d6a575" : "#8ab4a7",2.3);
     }
     drawDayFind(s);
     drawHandcart(s, v.dir);
@@ -2272,63 +2481,77 @@ const Art = (() => {
       line([[x - 7, y + 3],[x + 6, y - 3]], ink, 2.6);
       line([[x - 5, y - 1],[x - 6, y + 2],[x - 2, y + 4]], "#91a689", 2);
     }
-    const winding = s.enemies.find((e) => e.windup > 0);
+    const winding = Street.visibleWindup(s);
     const warning = winding && Street.slamPoint(s.base, winding.place, s.place);
     const warningRing = warning && groundRing(warning, Street.heavyAttack.radius);
     const charge = warning ? 1 - winding.windup / Street.heavyAttack.windup : 0;
-    if (warningRing) {
-      const finalBeat = winding.windup <= 0.30;
-      poly(warningRing, finalBeat ? "#8c342653" : "#70382d3b", "#4d302d", 4.9);
-      if (!motionReduced())
-        poly(groundRing(warning, Street.heavyAttack.radius * charge), "#bf63452b", null);
-      ctx.setLineDash([8, 5]);
-      poly(warningRing, null, finalBeat ? "#ffe3b4" : "#ffc89d", finalBeat ? 3.2 : 2.2);
-      ctx.setLineDash([]);
-    }
-    if (v.guide?.length>1) {
-      const points=v.guide.map(p=>P(p.x,p.y));
-      line(points,"#f5efda",6.8);
-      ctx.setLineDash([11,8]);
-      line(points,"#3e7156",3.8);
-      ctx.setLineDash([]);
-      const [x,y]=points.at(-1);
-      ellipse(x,y,8,3.8,"#aa583f","#f8ead6",1.5);
-    } else if (v.destination) {
-      const q = P(v.destination.x, v.destination.y);
-      ellipse(...q, 7, 3, null, "#a3603f", 1.5);
-    }
-    const visibleFx = v.fx.filter((f) => f.place === s.place && f.time <= f.life);
+    const finalBeat = warningRing && winding.windup <= 0.30;
+    const visibleFx = v.fx.filter((f) => f.time <= f.life && Street.visibleEffect(s,f));
     const door = night ? Street.slamPoint(s.base, "street", s.place) : null;
     const hurt = visibleFx.findLast((f) => f.kind === "hurt");
     const chars = Transport.driver(s) ? [] : [{ p: s.p, type: "you", move: v.moving, dir: v.dir, reaction: hurt }];
+    if (s.campaign && s.place==="clinic" && s.campaign.projects.water) {
+      box(5.35,3.1,.84,.38,0,.55,"#c6b28e","#b29d7c","#9f8c71");
+      if (Rebuild.nightPower(s)==="clinic") {
+        const [px,py]=P(5.6,3.25,.25);
+        ellipse(px,py,29,10,"#f7dfa360");
+        const [lx,ly]=P(5.58,3.12,1.42);
+        ellipse(lx,ly,5,3,"#ffe7a7",ink,1);
+      }
+      for (let i=0;i<Math.min(4,s.campaign.clinic.pads);i++) {
+        const [x,y]=P(5.52+(i%2)*.34,3.22,.62+.15*Math.floor(i/2)); wrapProp(x,y,3);
+      }
+    }
     if (s.place === "street") {
+      if (s.campaign) {
+        const bench=Rebuild.shiftBench(s);
+        if (bench) chars.push({p:bench,type:"trestles"});
+        for (const p of Rebuild.landmarks(s)) if (p.visible && Street.dist(s.p,p)<28) chars.push({p,type:"work"});
+        const van=Rebuild.van(s);
+        if (van && Street.dist(s.p,van)<28) chars.push({p:{...van,id:"truck",dir:1},type:"vehicle"});
+        for (const porch of Rebuild.litPorches(s)) {
+          if (Street.dist(porch,s.p)>28) continue;
+          const [px,py]=P(porch.x,porch.y,.02), [lx,ly]=P(porch.x-.19,porch.y-.14,.68);
+          ellipse(px,py,16,6,"#ffe0a766");
+          ellipse(lx,ly,3,4,"#ffe4a0",ink,1);
+        }
+        if (Rebuild.nightPower(s)==="street") {
+          for (const tile of City.nearby(s.citySeed,s.p,1,1)) for (const dx of [3.7,12.5]) {
+            const [px,py]=P(tile.origin.x+dx,tile.origin.y+4.1);
+            ellipse(px,py,36,13,"#ffe5a955"); line([[px,py],[px,py-34]],"#64766c",2.4); ellipse(px,py-34,4,3,"#ffe1a3");
+          }
+        }
+      }
       for (const car of Transport.fleet(s)) {
         if (Street.dist(s.p,car)<28) chars.push({p:car,type:"vehicle"});
       }
       for (const a of Object.values(s.block.people)) {
+        if (!Households.visibleActor(a)) continue;
         const home = Households.homes[a.id];
         chars.push({ p: a, type: a.id === "lan" ? "npc" : "porter", move: !!a.path.length,
-          dir: a.path.length && a.path[0].x < a.x ? -1 : 1, resident: home.name +
+          dir: a.path.length && a.path[0].x < a.x ? -1 : 1, resident: Households.nameOf(s,a.id) +
             (a.inquiry ? " · " + Households.activity(a) : a.payFrom ? (a.mode==="onPost" ? " · 看仓 · " : " · 回诊所 · ")+Households.payText(Households.payCargo(a)) : a.workshop?.loadSource==="truck" ? " · 分货 "+Households.payText(Households.carriedCargo(a)) : Households.materialCount(a.workshop?.load) ? " · "+Households.materialText(a.workshop.load) :
               a.woodRaidSite && (a.mode==="prowling" || a.mode==="taking") ? " · 找木料" : a.mode === "onPost" ? " · 看仓" : ""), pack: a.pack, materials:a.workshop?.load });
         if (!night) continue;
-        const row = s.block.history.at(-1)?.gates[a.id];
+        const watch = s.block.history.at(-1), row=watch?.gates[a.id];
         if (!row) continue;
-        const next = Households.impactAt(s.day, row.next, a.id), left = next - s.elapsed;
-        if (row.next < Households.waveCount(s.day) && left > 0 && left < 2.8)
-          chars.push({ p: {x: home.x + left * 0.49, y: 3.8 + left * 0.48}, type: "foe", move: true, dir: -1 });
-        const since = s.elapsed - Households.impactAt(s.day, row.next - 1, a.id);
-        if (row.next > 0 && since >= 0 && since < 0.55) {
+        const relayed=watch.relay?.owner===a.id ? watch.relay.waves : [];
+        const next = Households.impactAt(s.day, row.next, a.id,s), left = next - s.elapsed;
+        const approach={x:home.x+left*.49,y:3.8+left*.48};
+        if (row.next < Households.waveCount(s.day) && left > 0 && left < 2.8 && !relayed.some(w=>w.index===row.next && w.foe) && Street.streetVisible(s,approach))
+          chars.push({p:approach,type:"foe",move:true,dir:-1});
+        const since = s.elapsed - Households.impactAt(s.day, row.next - 1, a.id,s);
+        if (row.next > 0 && since >= 0 && since < 0.55 && !relayed.some(w=>w.index===row.next-1 && w.stopped)) {
           const q = P(home.x,3.65,0.52);
           ellipse(...q,13,6,null,"#f1bd77",2);
         }
       }
-    } else if (s.place === "clinic" && s.block.people.lan.mode === "home" && !night)
+    } else if (s.place === "clinic" && Households.lanAtClinic(s))
       chars.push({ p: { x: 3.05, y: 3.52 }, type: "npc", dir: 1 });
-    const visibleEnemies = s.enemies.filter((e) => e.place === s.place);
+    const visibleEnemies = Street.visibleFoes(s);
     const anchors = new Map();
     for (const e of visibleEnemies) {
-      const point = e.elite ? e : crowdPoint(e, e.id, door);
+      const point = e.elite || e.relayOwner ? e : crowdPoint(e, e.id, door);
       anchors.set(e.id, point);
       chars.push({
         p: point,
@@ -2336,24 +2559,32 @@ const Art = (() => {
         move: !e.sleep && !e.windup && !e.recovery,
         dir: e.x > s.p.x ? -1 : 1,
         elite: e.elite,
-        reaction: v.fx.findLast((f) => f.kind === "hit" && f.targetId === e.id && f.targetPlace === s.place),
+        reaction: visibleFx.findLast((f) => f.kind === "hit" && f.targetId === e.id && f.targetPlace === s.place),
       });
     }
-    for (const f of v.fx) if (f.body?.place === s.place) {
+    for (const f of v.fx) if (f.body?.place === s.place && Street.streetVisible(s,f.body)) {
       const point = f.elite ? f.body : crowdPoint(f.body, f.targetId, door);
       anchors.set(f.targetId, point);
       chars.push({ p: point, type: "foe", dir: f.body.dir, elite: f.elite, reaction: f, fallen: true });
     }
     chars.push(...scenery);
     chars.sort((a, b) => P(a.p.x, a.p.y)[1] - P(b.p.x, b.p.y)[1]);
-    const [heroX,heroY]=P(s.p.x,s.p.y);
+    const subjects=[P(s.p.x,s.p.y),...visibleEnemies.filter(e=>!interior && Street.dist(e,s.p)<=5).map(e=>P(e.x,e.y))];
     for (const a of chars) {
-      if (a.type==="vehicle") { drawVehicle(a.p,night); continue; }
+      if (a.type==="trestles") {
+        const {x,y,made}=a.p;
+        for (const dx of [-.32,.24]) box(x+dx,y-.09,.10,.41,0,.36,"#bdab89","#99896b","#80755c");
+        box(x-.46,y-.14,.99,.46,.36,.065,"#d4c09b","#aa8e6e","#a18d6b");
+        for (let i=0;i<made;i++) planks(x-.46,y+.49,.025+i*.085,.87,.10);
+        continue;
+      }
+      if (a.type==="work") { drawCivicWork(a.p,v.t); continue; }
+      if (a.type==="vehicle") { drawVehicle(a.p); continue; }
       if (a.scenery) {
         const item=a.scenery;
-        const hidesHero=item.site && P(a.p.x,a.p.y)[1]>heroY && heroX>a.x+8 && heroX<a.x+item.w-8 &&
-          heroY-16>a.y+4 && heroY<a.y+item.h;
-        if (hidesHero) ctx.globalAlpha=0.56;
+        const depth=P(a.p.x,a.p.y)[1];
+        if (item.site && subjects.some(([x,y])=>depth>y && x>a.x+8 && x<a.x+item.w-8 && y-16>a.y+4 && y<a.y+item.h))
+          ctx.globalAlpha=0.56;
         ctx.drawImage(item.cvs,a.x,a.y,item.w,item.h);
         if (item.site && s.sites[item.site]) {
           const b=Street.building(item.site);
@@ -2362,7 +2593,7 @@ const Art = (() => {
             if (h.x<b.x || h.x>b.x+b.w) continue;
             const resident=s.block.people[id];
             if (resident.levels.door>=2 && resident.hp>0) gradedDoor(h.x,3.26,resident.levels.door);
-            if (night) front(h.x-0.16,3.30,0.60,0.29,0.15,resident.hp ? "#e8c885" : "#685f58");
+            if (resident.hp>0 && resident.mode==="home") front(h.x-0.16,3.30,0.60,0.29,0.15,resident.hp ? "#e8c885" : "#685f58");
           }
         }
         ctx.globalAlpha=1;
@@ -2381,13 +2612,6 @@ const Art = (() => {
         continue;
       }
       actor(a.p, a.type, v.t, a.move, a.dir, a.elite, pose, a.type==="you"?s.field:null);
-      if (a.type === "foe" && s.field.lure?.targets.includes(a.p.id)) {
-        const [px, py] = P(a.p.x, a.p.y, 0.91);
-        ctx.font = "bold 12px sans-serif"; ctx.textAlign = "center";
-        const heard=GameText.text("循声");
-        ctx.lineWidth = 3; ctx.strokeStyle = "#f3ebd5"; ctx.strokeText(heard, px, py - 5);
-        ctx.fillStyle = "#365b43"; ctx.fillText(heard, px, py - 5);
-      }
       if (a.resident && a.p.mode !== "home") {
         const [px,py] = P(a.p.x,a.p.y,0.9);
         ctx.font = "bold 10px sans-serif";
@@ -2412,14 +2636,29 @@ const Art = (() => {
         line([[x - 5, y - 12], [x + 7, y - 10]], ink, 5);
         line([[x - 5, y - 12], [x + 7, y - 10]], "#c3a26d", 3);
       }
-      if (a.type === "foe" && (a.p.hp < a.p.max || a.elite)) {
-        const q = P(a.p.x, a.p.y);
-        const bar = q[1] - (a.elite ? (a.p.windup > 0 ? (interior ? 63 : 55) : 44) : 34);
-        ctx.fillStyle = "#4d574a";
-        ctx.fillRect(q[0] - 7, bar, 14, 2.6);
-        ctx.fillStyle = "#d79b78";
-        ctx.fillRect(q[0] - 7, bar, (14 * a.p.hp) / a.p.max, 2.6);
-      }
+
+    }
+    if (!Street.daylight()) nightLighting(s,pr,dpi);
+    for (const e of visibleEnemies) if (!e.sleep) infectedMark(anchors.get(e.id),s,pr);
+    if (warningRing) {
+      poly(warningRing, finalBeat ? "#8c342653" : "#70382d3b", "#4d302d", 4.9);
+      if (!motionReduced())
+        poly(groundRing(warning, Street.heavyAttack.radius * charge), "#bf63452b", null);
+      ctx.setLineDash([8, 5]);
+      poly(warningRing, null, finalBeat ? "#ffe3b4" : "#ffc89d", finalBeat ? 3.2 : 2.2);
+      ctx.setLineDash([]);
+    }
+    if (v.guide?.length>1) {
+      const points=v.guide.map(p=>P(p.x,p.y));
+      line(points,"#f5efda",6.8);
+      ctx.setLineDash([11,8]);
+      line(points,v.guideLane==="cut" ? "#a26539" : "#3e7156",3.8);
+      ctx.setLineDash([]);
+      const [x,y]=points.at(-1);
+      ellipse(x,y,8,3.8,"#aa583f","#f8ead6",1.5);
+    } else if (v.destination) {
+      const q = P(v.destination.x, v.destination.y);
+      ellipse(...q, 7, 3, null, "#a3603f", 1.5);
     }
     for (const f of visibleFx) {
       const target = !f.side && anchors.get(f.targetId);
@@ -2433,7 +2672,7 @@ const Art = (() => {
     drawGateCues(visibleFx, door, warningY);
     if (warningRing) {
       const [x] = P(warning.x, warning.y);
-      cueTag("重躯蓄力", x, warningY, "charge", 1, motionReduced() ? null : charge);
+      cueTag(finalBeat ? "重躯临砸" : "重躯蓄力", x, warningY, "charge", 1, motionReduced() ? null : charge);
     }
     if (v.search) {
       const q = P(s.p.x, s.p.y);

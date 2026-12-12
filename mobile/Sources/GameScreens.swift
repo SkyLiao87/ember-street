@@ -97,15 +97,19 @@ private struct TitleScreen: View {
                         .kerning(3).lineLimit(1).minimumScaleFactor(0.75)
                         .accessibilityAddTraits(.isHeader)
                     StreetRule(tint: StreetInk.accent)
-                    streetCaption("三夜单人战役").font(.system(size: 14, weight: .medium)).tracking(2)
+                    streetCaption(game.daylight ? streetCopy("白天搜寻，入夜守住家门。","Scavenge by day. Hold the door by night.") : streetCopy("五户人家，一座永夜之城", "Five households in a city without sunrise")).font(.system(size: 14, weight: .medium))
                         .foregroundStyle(StreetInk.muted)
                     VStack(spacing: 6) {
                         if game.status.alive || game.status.ending != nil {
                             StreetButton(title: game.status.ending == nil ? "继续生存" : "查看结局",
                                          icon: "play.fill", primary: true, identifier:"continue_run", action:game.resume)
                         }
-                        StreetButton(title: game.status.alive ? "开始新游戏" : "进入街区",
-                                     icon: "arrow.right", primary: !game.status.alive, identifier:"new_run", action:game.requestNew)
+                        if !game.status.alive && game.status.ending == nil {
+                            StreetButton(title:StreetMode.campaign.title,icon:"arrow.right",primary:true,identifier:"new_run") {
+                                game.requestNew(mode:.campaign)
+                            }
+                        }
+                        StreetButton(title:streetCopy("战役与存档","Campaigns & saves"),icon:"books.vertical",identifier:"choose_campaign") { game.show(.saveSlots) }
                         HStack(spacing: 6) {
                             StreetButton(title:"生存指南",icon:"book",identifier:"menu_guide") { game.show(.guide) }
                             StreetButton(title:"设置",icon:"gearshape",identifier:"menu_settings") { game.show(.settings) }
@@ -113,7 +117,7 @@ private struct TitleScreen: View {
                     }
                     .padding(.top, 3)
                     if game.status.alive && game.status.ending == nil {
-                        streetCaption("存档  \(game.status.base)  ·  第\(nightWord(game.status.day))\(game.status.night ? "夜" : "天")")
+                        streetCaption(game.status.mode.title+" · "+streetText(game.status.base)+" · "+game.status.cycleLabel+" · "+game.status.phaseLabel)
                             .font(.system(size: 11)).foregroundStyle(StreetInk.muted)
                     }
                 }
@@ -131,11 +135,28 @@ private struct CutScreen: View {
     let shot: StreetShot
     @State private var start = Date()
 
+    private var chapterOpening: CampaignJournal? {
+        guard shot == .dawn, [4,8,12].contains(game.status.day) else { return nil }
+        return game.detail.campaign
+    }
+
+    private var lines: [String] {
+        if let chapter = chapterOpening { return [chapter.story, chapter.goal] }
+        if game.status.day > 3, let chapter = game.detail.campaign {
+            if shot == .dawn { return [chapter.chapter, chapter.goal] }
+            if shot == .dusk {
+                return [chapter.lights, game.status.goal]
+            }
+        }
+        return shot.lines(day:game.status.day)
+    }
+
     private var title: String {
+        if let chapter = chapterOpening { return chapter.chapter }
         switch shot {
         case .arrival: return "抵达西岸"
-        case .dusk: return "第\(nightWord(game.status.day))夜"
-        case .dawn: return "第\(nightWord(game.status.day))天"
+        case .dusk: return game.status.cycleLabel+" · "+(game.daylight ? streetCopy("入夜","Nightfall") : streetCopy("警报响起","Siren"))
+        case .dawn: return game.status.cycleLabel+" · "+(game.daylight ? streetCopy("天亮了","Dawn") : streetCopy("警报解除","All-clear"))
         }
     }
 
@@ -145,7 +166,7 @@ private struct CutScreen: View {
                 let age = max(0,tick.date.timeIntervalSince(start))
                 let position = min(1, age / shot.length)
                 ZStack(alignment: .bottomLeading) {
-                    Artwork(name:shot.art(day:game.status.day))
+                    Artwork(name:chapterOpening?.art ?? shot.art(day:game.status.day))
                         .scaleEffect(game.reducedMotion ? 1 : 1.045 + position * 0.10)
                         .offset(x:game.reducedMotion ? 0 : -9 + 14 * position, y:game.reducedMotion ? 0 : 8 - 12 * position)
                         .ignoresSafeArea()
@@ -158,8 +179,7 @@ private struct CutScreen: View {
                             .font(tabular(12)).tracking(1.4).foregroundStyle(StreetInk.accent)
                         streetCaption(title).font(calligraphy(43))
                             .accessibilityAddTraits(.isHeader)
-                        streetCaption(game.reducedMotion ? shot.lines(day:game.status.day).joined(separator:" ") :
-                            shot.lines(day:game.status.day)[position < 0.49 ? 0 : 1])
+                        streetCaption(game.reducedMotion ? lines.joined(separator:" ") : lines[position < 0.49 ? 0 : 1])
                             .font(.system(size: 15, weight: .medium))
                             .fixedSize(horizontal:false, vertical:true)
                         Meter(current:Int(position*100),total:100,color:StreetInk.accent).frame(width:139).padding(.top,4)
@@ -214,21 +234,22 @@ private struct PlayHUD: View {
     var body: some View {
         let s = game.status
         let tint = s.night ? StreetInk.ember : StreetInk.accent
+        let objective = s.alert.isEmpty ? s.goal : s.alert
         VStack(spacing:0) {
             HStack(alignment:.top, spacing:9) {
                 VStack(alignment:.leading,spacing:5) {
                     HStack(spacing:6) {
-                        Image(systemName:s.night ? "moon.stars.fill" : "sun.max.fill").foregroundStyle(tint)
-                        streetCaption(s.night ? "第\(nightWord(s.day))夜" : "第\(nightWord(s.day))天")
+                        Image(systemName:game.daylight ? (s.night ? "moon.fill" : "sun.max.fill") : (s.night ? "shield.lefthalf.filled" : "flashlight.on.fill")).foregroundStyle(tint)
+                        streetCaption(s.cycleLabel+" · "+s.phaseLabel)
                             .font(.system(size:14,weight:.bold))
                         streetCaption(s.clock).font(tabular(16)).foregroundStyle(tint).layoutPriority(1)
                     }
-                    NightPips(completed:s.survived,day:s.day,night:s.night)
+                    NightPips(completed:s.survived,day:s.day,night:s.night,total:s.nightCount)
                 }
                 .padding(.horizontal,10).padding(.vertical,8)
                 .background(plate(tint))
                 .accessibilityElement(children:.ignore)
-                .accessibilityLabel(streetText("第\(nightWord(s.day))\(s.night ? "夜" : "天")，\(s.clock)"))
+                .accessibilityLabel(s.cycleLabel+" · "+s.phaseLabel+" · "+s.clock)
                 .accessibilityIdentifier("watch_hud")
                 HStack(spacing:13) {
                     gauge("体力",icon:"heart.fill",current:s.life,max:100,color:StreetInk.hazard)
@@ -237,20 +258,40 @@ private struct PlayHUD: View {
                 .padding(.horizontal,10).padding(.vertical,8)
                 .background(plate(tint))
                 Spacer(minLength: 0)
+                if s.mode == .campaign {
+                    IconDock(symbol:"book.pages",title:streetCopy("街区手记","Journal"),tint:tint,id:"campaign_journal") { game.show(.campaign) }
+                }
                 IconDock(symbol:"pause.fill", title:"暂停", tint:tint, id:"pause_game") { game.show(.pause) }
             }
             .padding(.top,4)
             HStack(alignment:.top) {
                 VStack(alignment:.leading,spacing:3) {
                     Label(streetText(s.place),systemImage:"location.fill").font(.system(size:11,weight:.semibold)).foregroundStyle(tint)
+                        .accessibilityElement(children:.ignore)
+                        .accessibilityLabel(streetText(s.place))
                         .accessibilityIdentifier("current_location")
-                    streetCaption(s.alert.isEmpty ? s.goal : s.alert)
-                        .font(.system(size:14,weight:.semibold))
-                        .foregroundStyle(s.alert.isEmpty ? StreetInk.ink : StreetInk.hazard)
-                        .accessibilityIdentifier("watch_objective")
+                    if (s.exposure ?? 0)>0 {
+                        Button { game.show(.body) } label: {
+                            Label(streetText("变异 \(s.mutation ?? 0)")+((s.mutation ?? 0)<(s.exposure ?? 0) ? " ↑" : ""),
+                                  systemImage:gameSymbol("mutation"))
+                        }.font(.caption.bold()).foregroundStyle(StreetInk.hazard)
+                    }
+                    if let reading=s.cabinetReading, !reading.isEmpty {
+                        streetCaption(reading).font(.caption).foregroundStyle(StreetInk.accent)
+                    }
+                    if s.relay?.text != objective {
+                        streetCaption(objective)
+                            .font(.system(size:14,weight:.semibold))
+                            .foregroundStyle(s.alert.isEmpty ? StreetInk.ink : StreetInk.hazard)
+                            .accessibilityIdentifier("watch_objective")
+                    }
                     if s.driving {
-                        Label(streetText("油箱 \(s.vehicleOil) L · 载货 \(s.vehicleCargo)"),systemImage:"fuelpump.fill")
-                            .font(.system(size:11,weight:.semibold)).foregroundStyle(StreetInk.accent)
+                        HStack(spacing:10) {
+                            Label(s.vehicleOil+" L",systemImage:gameSymbol("fuel"))
+                            Label(s.vehicleCargo,systemImage:gameSymbol("crate"))
+                        }.font(.system(size:11,weight:.semibold)).foregroundStyle(StreetInk.accent)
+                            .accessibilityElement(children:.ignore)
+                            .accessibilityLabel(streetText("油箱 \(s.vehicleOil) L · 载货 \(s.vehicleCargo)"))
                             .accessibilityIdentifier("vehicle_fuel")
                         Button { game.act("vehicle","quiet") } label: {
                             Label(streetText(s.drivingMode),systemImage:s.quietDriving ? "speaker.wave.1.fill" : "speaker.wave.2.fill")
@@ -261,6 +302,26 @@ private struct PlayHUD: View {
                         .buttonStyle(.plain)
                         .accessibilityIdentifier("vehicle_quiet")
                         .accessibilityHint(streetText("切换驾驶模式，地图会更新用时"))
+                    }
+                    if let call=s.relay {
+                        HStack(spacing:6) {
+                            Label(call.text,systemImage:"light.beacon.max")
+                                .font(.system(size:13,weight:.semibold)).lineLimit(2)
+                                .accessibilityIdentifier(call.text == objective ? "watch_objective" : "relay_status")
+                            Button { game.campaignAction(call.action) } label: {
+                                Text(call.button).padding(.horizontal,6).frame(minWidth:48,minHeight:44)
+                                    .contentShape(Rectangle())
+                            }.disabled(call.action.isEmpty)
+                                .accessibilityIdentifier("relay_response")
+                        }.foregroundStyle(StreetInk.accent)
+                    }
+                    if let progress = [s.shiftProgress,s.shiftSummary].compactMap({$0}).first(where:{!$0.isEmpty}) {
+                        HStack(spacing:6) {
+                            Label(progress,systemImage:"hammer")
+                                .font(.system(size:11,weight:.semibold)).lineLimit(2)
+                            Button(s.shiftSummary?.isEmpty == false ? streetCopy("收起回执","Got it") : streetCopy("收工","Clock out")) { game.campaignAction("shift-stop") }
+                                .frame(minHeight:44).accessibilityIdentifier("shift_stop")
+                        }.foregroundStyle(StreetInk.accent)
                     }
                     if !s.routeText.isEmpty {
                         HStack(spacing:8) {
@@ -296,9 +357,9 @@ private struct PlayHUD: View {
                     IconDock(symbol:"bandage",title:"包扎",tint:StreetInk.sage,id:"bandage") { game.act("wrap",wrap+1) }
                 }
                 if !s.baseNear || s.cartLoaded {
-                    IconDock(symbol:"house",title:s.cartLoaded ? "回家卸车" : "回家",tint:tint,id:"go_home") { game.act("home") }
+                    IconDock(symbol:"house",title:"回家",tint:tint,id:"go_home") { game.act("home") }
                 } else if !s.night {
-                    IconDock(symbol:"moon.stars",title:"入夜",tint:tint,id:"begin_watch") { game.show(.beginNight) }
+                    IconDock(symbol:"shield",title:streetCopy("落闸","Bar door"),tint:tint,id:"begin_watch") { game.show(.beginNight) }
                 }
                 if s.driving {
                     IconDock(symbol:"car.side.fill",title:"停车",tint:tint,id:"park_pickup") {
@@ -332,15 +393,15 @@ private struct PlayHUD: View {
 
     private func gauge(_ title: String, icon: String, current: Int, max: Int, color: Color) -> some View {
         VStack(alignment:.leading,spacing:5) {
-            HStack(spacing:5) {
+            HStack(spacing:3) {
                 Image(systemName:icon).foregroundStyle(color)
-                streetCaption(title).foregroundStyle(StreetInk.ink)
-                Spacer(minLength:3)
-                streetCaption(String(current)).font(tabular(12)).foregroundStyle(color)
+                streetCaption(title).foregroundStyle(StreetInk.ink).lineLimit(1).minimumScaleFactor(0.82)
+                Spacer(minLength:0)
+                streetCaption(String(current)).font(tabular(12)).foregroundStyle(color).fixedSize()
             }.font(.system(size:11,weight:.semibold))
             Meter(current:current,total:max,color:color)
         }
-        .frame(width:85)
+        .frame(width:96)
         .accessibilityElement(children:.ignore)
         .accessibilityLabel(streetText("\(title) \(current)／\(max)"))
         .accessibilityIdentifier(icon == "heart.fill" ? "life_readout" : "door_readout")
@@ -395,7 +456,6 @@ private struct AttackControl: View {
             .onEnded { _ in
                 pressing = false
                 game.act("hold",false,updateDetail:false)
-                if !night { game.act("attack",updateDetail:false) }
             })
         .onDisappear { if pressing { game.act("hold",false,updateDetail:false) } }
         .accessibilityAddTraits(.isButton)
@@ -414,7 +474,7 @@ private struct EndingScreen: View {
         let s = game.status
         let tint = won ? StreetInk.accent : StreetInk.hazard
         ZStack {
-            Artwork(name:won ? "dawn" : "lost", focal:.trailing).ignoresSafeArea()
+            Artwork(name:won ? s.victoryArtwork : "lost", focal:.trailing).ignoresSafeArea()
             LinearGradient(stops:[.init(color:StreetInk.base.opacity(0.99),location:0),
                                   .init(color:StreetInk.base.opacity(0.91),location:0.33),
                                   .init(color:StreetInk.base.opacity(0.19),location:0.78),
@@ -424,28 +484,38 @@ private struct EndingScreen: View {
                 NightRain(reduced:game.reducedMotion).ignoresSafeArea()
             }
             HStack {
-                VStack(alignment:.leading, spacing:10) {
-                    Label(streetText(won ? "第三夜 · 08:00" : "GAME OVER · \(s.night ? "第"+nightWord(s.day)+"夜" : "第"+nightWord(s.day)+"天")"),
-                          systemImage:won ? "sun.horizon.fill" : "moon.fill")
+                ScrollView {
+                VStack(alignment:.leading, spacing:9) {
+                    Label(won ? s.cycleLabel+" · 08:00" : "GAME OVER · "+s.cycleLabel+" · "+s.phaseLabel,
+                          systemImage:won ? "checkmark.shield.fill" : "shield.fill")
                         .font(tabular(12)).tracking(1.4).foregroundStyle(tint)
-                    streetCaption(won ? "第三夜，天亮了" : "西岸街失守")
-                        .font(calligraphy(46)).lineLimit(1).minimumScaleFactor(0.70)
+                    streetCaption(won ? (s.mode == .campaign ? (s.outcomeText ?? streetCopy("西岸的灯亮了","West Bank Lights Up")) : "第三轮尸潮退了") : "西岸街失守")
+                        .font(calligraphy(43)).lineLimit(2).minimumScaleFactor(0.72)
                         .accessibilityAddTraits(.isHeader)
                         .accessibilityIdentifier("ending_title")
                     StreetRule(tint:tint)
-                    streetCaption(won ? (s.recruited ? "晨光越过街角，阿岚从诊所门前向你招手。" : "晨光越过街角，你推开了据点的门。") :
+                    streetCaption(won ? (s.mode == .campaign ? (s.outcomeStory ?? s.outcomeText ?? "") : s.recruited ? "撞门声终于停了。街对面，阿岚用手遮着灯，向你招了招。" : "撞门声终于停了。你拨开门闩，街上只剩自己提灯的光。") :
                          (s.ending == "hurt" ? "体力已经耗尽。街口的追击声渐渐远去。" : "\(s.base)的最后一道防线倒下了。"))
                         .font(.system(size:14)).foregroundStyle(StreetInk.muted)
                         .fixedSize(horizontal:false,vertical:true)
-                    NightPips(completed:s.survived,day:s.day,night:!won)
-                    StreetButton(title:"查看本局结算",icon:"list.clipboard",primary:true,tint:tint,identifier:"open_results",action:game.results)
+                    NightPips(completed:s.survived,day:s.day,night:!won,total:s.nightCount)
+                    if s.mode == .campaign {
+                        StreetButton(title:won ? streetCopy("留在城里续守","Stay in the city") : streetCopy("回到本轮搜寻开始时","Retry from the start of this cycle"),
+                                     icon:won ? "flag.fill" : "arrow.counterclockwise",primary:true,tint:tint,identifier:won ? "continue_city" : "retry_dawn") {
+                            game.campaignAction(won ? "continue" : "retry")
+                        }
+                    }
+                    HStack(spacing:6) {
+                        StreetButton(title:"查看本局结算",icon:"list.clipboard",primary:s.mode == .classic,tint:tint,identifier:"open_results",action:game.results)
+                        StreetButton(title:s.recordsTitle,icon:"book.closed",tint:tint,identifier:"ending_records") { game.show(.records) }
+                            .accessibilityLabel(streetText(s.watchLabel))
+                    }
                     HStack(spacing:6) {
                         StreetButton(title:"重新开局",icon:"arrow.counterclockwise",tint:tint,identifier:"ending_restart",action:game.requestNew)
                         StreetButton(title:"返回主界面",icon:"house",tint:tint,identifier:"ending_menu",action:game.menu)
                     }
-                    StreetButton(title:s.watchLabel,icon:"book.closed",tint:tint,identifier:"ending_records") { game.show(.records) }
                 }
-                .frame(width: 333)
+                }.scrollIndicators(.visible).frame(width: 345)
                 Spacer()
             }.padding(.horizontal,25).padding(.vertical,10)
         }
@@ -460,7 +530,7 @@ private struct ResultsScreen: View {
         let won = s.ending == "won"
         let tint = won ? StreetInk.accent : StreetInk.hazard
         ZStack {
-            Artwork(name:won ? "dawn" : "lost").ignoresSafeArea().opacity(0.19)
+            Artwork(name:won ? s.victoryArtwork : "lost").ignoresSafeArea().opacity(0.19)
             VStack(spacing:10) {
                 HStack(alignment:.center) {
                     VStack(alignment:.leading,spacing:3) {
@@ -468,14 +538,14 @@ private struct ResultsScreen: View {
                         streetCaption("本局结算").font(calligraphy(37)).accessibilityAddTraits(.isHeader)
                     }
                     Spacer()
-                    Label(streetText(s.reason),systemImage:won ? "sun.horizon" : "shield.slash")
+                    Label(streetText(s.reason),systemImage:won ? "checkmark.shield" : "shield.slash")
                         .font(.system(size:14,weight:.semibold)).padding(10)
                         .background(FieldPlate(cut:6).stroke(tint.opacity(0.62)))
                         .foregroundStyle(tint)
                 }
                 StreetRule(tint:tint)
                 HStack(spacing:8) {
-                    stat("守过的夜晚","\(s.survived) / 3","moon.fill",tint)
+                    stat("扛过的尸潮",nightProgressText(s.survived,total:s.nightCount),"shield.fill",tint)
                     stat("击退感染者","\(s.defeated)","burst",tint)
                     stat("搜过容器","\(s.searched)","shippingbox",tint)
                     stat("完成制作","\(s.crafted)","hammer",tint)
@@ -487,22 +557,23 @@ private struct ResultsScreen: View {
                     }
                     .frame(maxWidth: .infinity)
                     VStack(alignment:.leading,spacing:4) {
-                        ForEach(game.detail.watch) { watch in
+                        ForEach(game.detail.watch.suffix(3)) { watch in
                             if let gate=watch.rows.first {
                                 HStack {
-                                    streetCaption("第\(nightWord(watch.day))夜").font(.system(size:12,weight:.medium))
+                                    streetCaption("第\(nightWord(watch.day))轮").font(.system(size:12,weight:.medium))
                                     Spacer()
                                     streetCaption("\(gate.hp) → \(gate.endHp)").font(tabular(13)).foregroundStyle(tint)
                                 }.padding(.vertical,2)
                             }
                         }
-                        if game.detail.watch.isEmpty { streetCaption("尚无守夜记录").font(.system(size:12)).foregroundStyle(StreetInk.muted) }
+                        if game.detail.watch.isEmpty { streetCaption("尚无守望记录").font(.system(size:12)).foregroundStyle(StreetInk.muted) }
                     }.frame(maxWidth:.infinity).padding(.leading,10)
                 }.padding(10).background(StreetInk.plate.opacity(0.9))
                 Spacer(minLength:0)
                 HStack(spacing:7) {
                     StreetButton(title:"返回结局",icon:"arrow.left",identifier:"results_back",action:game.backFromResults)
-                    StreetButton(title:s.watchLabel,icon:"book.closed",identifier:"results_records") { game.show(.records) }
+                    StreetButton(title:s.recordsTitle,icon:"book.closed",identifier:"results_records") { game.show(.records) }
+                        .accessibilityLabel(streetText(s.watchLabel))
                     StreetButton(title:"重新开局",icon:"arrow.counterclockwise",primary:true,tint:tint,identifier:"results_restart",action:game.requestNew)
                 }
             }.padding(.horizontal,24).padding(.vertical,11)

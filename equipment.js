@@ -36,7 +36,127 @@ const Gear = (() => {
   const lampDamage = [2,2,2,3,3], pulse = [2.8,2.4,2.1,1.8,1.55], healing = [12,20,32,44,60];
   const panelHits = [4,6,8,10,12], absorption = [18,19,20,22,24];
   const timed = [5,6,7,9,11];
+  const patrolStops = {
+    chart:{site:"home", x:2.08,y:3.26, icon:"patrolMap", name:"夜巡交接图", label:"收起夜巡交接图和熔芯"},
+    medical:{x:7.84,y:1.55, icon:"shoeCovers", name:"药房夜巡柜", label:"用一枚熔芯领取静步鞋套", detail:"静步鞋套 ×2、敷料 ×2。更靠近休眠感染者时才会惊动它。"},
+    freight:{x:7.84,y:1.55, icon:"satchel", name:"货仓投递柜", label:"用一枚熔芯领取信差挎包", detail:"信差挎包 · 徒步门料容量升至 4 件"},
+    spare:{site:"garage",x:7.84,y:1.55, icon:"fuse", name:"修车铺备件盒", label:"取备用陶瓷熔芯", detail:"备用陶瓷熔芯 ×1"}
+  };
+  const coverRange=40;
+  function chartSites(s) {
+    const city=City.make(s.citySeed);
+    const hops=new Map(City.survey(s.citySeed,"street",{},"street").tiles.map(t=>[t.id,t.hops]));
+    const origin=Street.gate("home");
+    function choose(type,target,fallback) {
+      let site=fallback, best=Infinity;
+      for (const b of city.rooms.values()) {
+        if (b.type!==type) continue;
+        const score=Math.abs(hops.get(b.district)-target)*1000+Street.dist(Street.gate(b.id),origin);
+        if (score<best) { best=score; site=b.id; }
+      }
+      return site;
+    }
+    return {medical:choose("pharmacy",1,"clinic"),freight:choose("depot",2,"home")};
+  }
+  function patrolAvailable(p,id) {
+    if (id==="chart") return !p.chart;
+    return !!p.chart && (id==="medical" ? !p.medicalTaken : id==="freight" ? !p.satchel : !p.spareTaken);
+  }
+  function patrolMark(s) {
+    const p=s.field?.patrol;
+    if (!p || s.phase!=="day" || s.ending || Street.outdoor(s.place)) return null;
+    for (const [id,stop] of Object.entries(patrolStops)) {
+      if ((stop.site || p.chart?.[id])!==s.place || !patrolAvailable(p,id)) continue;
+      const needsFuse=(id==="medical" || id==="freight") && !p.fuses;
+      return {...stop,id:"patrol:"+id,kind:id,type:"patrol",place:s.place,cupboard:"patrol-"+id,
+        label:needsFuse ? stop.name+" · 缺陶瓷熔芯" : stop.label,needsFuse};
+    }
+    return null;
+  }
+  function nearestLinen(s,from) {
+    let nearest=null,best=Infinity;
+    for (const b of City.make(s.citySeed).rooms.values()) {
+      if (b.type!=="laundry" || s.sites[b.id]?.looted[0]) continue;
+      const d=Street.dist(from,Street.gate(b.id));
+      if (d<best) { best=d; nearest=b.id; }
+    }
+    return nearest;
+  }
+  function linenWalk(s) {
+    const p=s.field?.patrol;
+    return p?.linenSite ? Street.linenWalk(p.chart.medical,p.linenSite) : null;
+  }
+  function prepareLinen(s) {
+    const p=s.field.patrol;
+    if (!p.chart || !p.medicalTaken || s.phase!=="day" || s.ending) return;
+    if (p.linenSite===undefined) p.linenSite=nearestLinen(s,Street.gate(p.chart.medical));
+    if (p.linenWatchDay===s.day) return;
+    const walk=linenWalk(s);
+    if (!walk || (Street.outdoor(s.place) && Street.dist(s.p,walk.guard)<3.8)) return;
+    // Older runs can already have an untouched roadside sleeper at its original spawn.
+    for (const foe of s.enemies) {
+      if (!foe.day || !foe.sleep || foe.place!=="street" || foe.linenWatch || foe.engineTrace || foe.heardGarage) continue;
+      const tile=City.tileAt(s.citySeed,foe.x,foe.y);
+      if (!tile || (Street.outdoor(s.place) && Street.dist(s.p,foe)<12)) continue;
+      if (Street.districtSleepers(tile,s.day,!!s.campaign).some(p=>Street.dist(p,foe)<.001)) {
+        Object.assign(foe,Street.linenVerge(walk,{x:foe.x,y:foe.y}));
+      }
+    }
+    s.enemies.push({id:++s.serial,place:"street",...walk.guard,hp:2,max:2,day:true,sleep:true,elite:false,speed:.55,cd:0,linenWatch:true});
+    p.linenWatchDay=s.day;
+  }
+  function linenChalk(s) {
+    if (!Street.outdoor(s.place)) return [];
+    const walk=linenWalk(s);
+    return walk ? walk.chalk.filter(c=>Street.dist(s.p,c.points[1])<16 && c.points.every(p=>Street.streetVisible(s,p))) : [];
+  }
+  function patrolPins(s) {
+    const p=s.field?.patrol;
+    if (!p?.chart) return [];
+    function pin(id,site,stop) {
+      const gate=Street.gate(site);
+      return {...gate,id:"patrol:"+id,site,name:stop.name,icon:stop.icon,detail:stop.detail,
+        address:City.tileAt(s.citySeed,gate.x,gate.y).name};
+    }
+    const pins=["medical","freight","spare"].filter(id=>patrolAvailable(p,id)).map(id=>{
+      const stop=patrolStops[id];
+      return pin(id,stop.site || p.chart[id],stop);
+    });
+    if (p.medicalTaken) {
+      const from=Street.outdoor(s.place) ? s.p : s.place==="annex" ? Households.entrance(s.block.inside) : Street.gate(s.place);
+      const nearest=p.linenSite && !s.sites[p.linenSite]?.looted[0] ? p.linenSite : nearestLinen(s,from);
+      if (nearest) pins.push(pin("linen",nearest,{name:"洗衣店布草车",icon:"shoeCovers",detail:"替换鞋套 ×1 · 无需熔芯"}));
+    }
+    return pins;
+  }
+  function takePatrol(s,id) {
+    const mark=patrolMark(s), p=s.field.patrol;
+    if (!mark || mark.kind!==id || mark.needsFuse || Street.dist(s.p,mark)>.88 || !Street.hallVisible(s,mark)) return "";
+    if (id==="chart") {
+      p.chart=chartSites(s); p.fuses++;
+      return "拿到夜巡交接图和一枚熔芯。打开地图选择第一站。";
+    }
+    if (id==="spare") { p.spareTaken=true; p.fuses++; return "找到一枚备用陶瓷熔芯"; }
+    p.fuses--;
+    if (id==="freight") { p.satchel=true; return "背上信差挎包，徒步可运四件门料"; }
+    p.medicalTaken=true; p.covers+=2; s.bag.pads+=2;
+    prepareLinen(s);
+    return "取到两双静步鞋套和两份敷料";
+  }
+  function canWearCovers(s) {
+    const p=s.field.patrol;
+    return !s.ending && s.phase==="day" && !p.quietLeft && p.covers>0 && !Transport.driver(s) && !s.block.cart?.pushing;
+  }
+  function wearCovers(s) {
+    if (!canWearCovers(s)) return false;
+    const p=s.field.patrol;
+    p.covers--; p.quietLeft=coverRange;
+    return true;
+  }
   function cabinetBonus(s,site,index) {
+    if (s.field.patrol?.medicalTaken && index===0 && City.building(site)?.type==="laundry") {
+      s.field.patrol.covers++; return "静步鞋套 ×1";
+    }
     if (site==="home" && index===1) {
       s.field.wraps[0]++; return name("wrap",1)+" ×1";
     }
@@ -47,6 +167,8 @@ const Gear = (() => {
     return "";
   }
   function initialize(s) {
+    s.field.patrol ??= {chart:null,fuses:0,spareTaken:false,medicalTaken:false,satchel:false,covers:0,quietLeft:0};
+    prepareLinen(s);
     s.field.clubLevel ??= 1;
     s.field.bowLevel ??= s.field.bow ? 1 : 0;
     if (!s.field.wraps) {
@@ -96,6 +218,9 @@ const Gear = (() => {
   function available(s,site,key) {
     return (s.bag[key] || 0)+(site.materials?.[key] || 0);
   }
+  function hasDamper(s,site) {
+    return s.part==="carried" || (s.part==="stored" && s.sites[s.partSite]===site);
+  }
   function pay(s,site,cost) {
     for (const [key,n] of Object.entries(cost)) {
       const stored=Math.min(site.materials?.[key] || 0,n);
@@ -116,8 +241,10 @@ const Gear = (() => {
     }
     if (!near) return "需返回据点";
     if (site.queue.length >= 3) return "队列已满";
-    if (id === "brace" && tier === 1 && s.part !== "carried")
+    if (id === "brace" && tier === 1 && !hasDamper(s,site)) {
+      if (s.part==="stored") return "缓冲器存放在"+Street.building(s.partSite).name;
       return s.part === "used" ? "缓冲器已在别处使用" : "需带回液压缓冲器";
+    }
     if (id === "wrap" && tier > 1 && !s.field.wraps[tier-2]) return "缺少 " + (tier-1) + " 级绷带";
     if (Object.entries(families[id].costs[tier-1]).some(([k,n])=>available(s,site,k)<n)) return "材料不足";
     return "";
@@ -127,8 +254,9 @@ const Gear = (() => {
     pay(s,site,families[id].costs[tier-1]);
     if (id === "wrap" && tier>1) s.field.wraps[tier-2]--;
     if (id === "brace" && tier===1) {
-      if (s.phase === "day" && s.block?.freight) s.block.freight.part ??= "foot";
+      if (s.part==="carried" && s.block?.freight) Households.noteFreight(s,"player","foot",0,true);
       s.part="used";
+      delete s.partSite;
     }
     site.queue.push({id:"upgrade",family:id,tier,left:time(id,tier)});
     return true;
@@ -170,6 +298,7 @@ const Gear = (() => {
     s.p.hp+=gain; s.field.wraps[tier-1]--;
     return gain;
   }
-  return {families,initialize,cabinetBonus,name,time,level,effect,blocked,order,finish,collect,useWrap,coreMax,slow,available,pay,
+  return {families,initialize,cabinetBonus,name,time,level,effect,blocked,order,finish,collect,useWrap,coreMax,slow,available,hasDamper,pay,
+    patrolMark,patrolPins,takePatrol,canWearCovers,wearCovers,coverRange,linenWalk,prepareLinen,linenChalk,
     clubDamage,swing,bowDamage,reload,range,lampDamage,pulse,healing,panelHits,absorption};
 })();

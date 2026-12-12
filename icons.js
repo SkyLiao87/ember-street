@@ -1,6 +1,18 @@
 "use strict";
 const icon = (() => {
   const shapes = {
+    fitness: '<path d="M2 9h3v6H2zm3-3h4v12H5zm10 0h4v12h-4zm4 3h3v6h-3z" fill="#9ba9a4"/><path d="M9 11h6v2H9z" fill="#bfaa88"/>',
+    meat: '<path d="M4 13c1-5 6-10 12-9 5 0 7 5 5 9-2 4-5 6-9 7-5 2-10-2-8-7Z" fill="#ba897b"/><path d="M7 14c1-4 5-7 9-7m-6 10c3-1 6-3 8-6" stroke="#e1c4a4"/>',
+    apple: '<path d="M12 8c-5-5-13 0-8 9 2 4 5 5 8 3 4 2 7 0 9-6 2-6-4-10-9-6Z" fill="#be856b"/><path d="M12 8c-1-2 0-5 2-7m-1 5c4 0 5-1 6-4-4 0-5 1-6 4Z" fill="#91a78c"/>',
+    dirtyWater: '<path d="M12 2C10 6 5 10 5 15a7 7 0 0 0 14 0c0-5-5-9-7-13Z" fill="#aa9a77"/><path d="m8 15 3 1 4-2m-5 4 4-1"/>',
+    filter: '<path d="m5 5 14-1-1 9-4 5v3h-4v-3l-4-4Z" fill="#91aaa4"/><path d="M6 8h12m-9 3 6-1m-5 4h4"/>',
+    stove: '<path d="M5 10h14v10H5z" fill="#a5a198"/><path d="m6 22 1-2m10 0 1 2M4 7h16M8 5l1-3m5 3 1-3"/><path d="M9 18c-2-2 2-4 3-6 0 2 5 4 2 6" fill="#cc996b"/>',
+    mutation: '<path d="M7 2c-2 8 12 12 10 20M17 2c2 8-12 12-10 20" fill="none" stroke="#c39588" stroke-width="2"/><path d="M8 4h8M9 7h6m-5 10h5m-8 3h10" stroke="#aab6ab"/>',
+    injector: '<g transform="rotate(42 12 12)"><path d="M9 7h6v10l-3 3-3-3Z" fill="#a6c1b6"/><path d="M7 7h10m-5-4v4M9 3h6m-3 17v3m0-12h3m-3 3h3"/></g>',
+    patrolMap: '<path d="m2 6 6-3 8 3 6-3v15l-6 3-8-3-6 3Z" fill="#dacead"/><path d="m8 3 .1 15m7.9-12v15" stroke="#958d79" stroke-width="1"/><path d="m5 14 4-5 5 5 4-4" stroke="#527b75" stroke-dasharray="2 2"/><circle cx="18" cy="9" r="2" fill="#b8795b"/>',
+    fuse: '<g transform="rotate(36 12 12)"><path d="M8 5h8v14H8Z" fill="#e7d9bb"/><path d="M8 3h8v4H8Zm0 14h8v4H8Z" fill="#a98862"/><path d="M10 9v6m4-6v6" stroke="#aeac92" stroke-width="1"/></g>',
+    shoeCovers: '<path d="m5 5 6 1 1 5 7 2 2 3-2 2-14-1-2-3Z" fill="#9ea99b"/><path d="m5 5 3 3 3-2m-7 9 15 1m-6-4 1-2m2 3 1-2" fill="none"/><path d="m5 19 13 1 4-2" stroke="#c4b598"/>',
+    satchel: '<path d="M5 10c0-9 13-9 14 0" fill="none" stroke="#ba956e" stroke-width="2.5"/><path d="m3 9 17-1 1 12-17 1Z" fill="#ad815f"/><path d="m3 9 17-1-2 7-11 1Z" fill="#d0a578"/><path d="m10 13 4-.3.2 4-4 .2Z" fill="#dfce99"/>',
     brand:
       '<path d="M2 23V8c3-1 6-4 10-6 4 2 7 5 10 6v15Z" fill="none" stroke="#c5a874"/><circle cx="15.6" cy="8.5" r="3.3" fill="#db925d" stroke="none"/><path d="m3.6 16.6 4.7-7.2 4.5 7.2m-2.4.3 4.1-5.8 5.3 7.8M5 19.5l5-.1m3.7.2h5.5" stroke="#f0dfb8"/>',
     sun: '<circle cx="12" cy="12" r="4.6" fill="#d89d57"/><path d="M12 1v3m0 16v3M1 12h3m16 0h3M4.2 4.2l2 2m11.6 11.6 2 2M4.2 19.8l2-2M17.8 6.2l2-2"/>',
@@ -15,6 +27,7 @@ const icon = (() => {
       '<path d="m3 8 10-5 8 5-10 6Z" fill="#d3b3a0"/><path d="m3 8 8 6 10-6-1 4-9 5-8-5Z" fill="#e4caba"/><path d="m3 14 8 5 9-5v2l-9 5-9-5Z" fill="#c49f8e"/><path d="m7 8 6-3m1 6 4-2" stroke-width=".8"/>',
     food: '<path d="M5 6h14v12c0 4-14 4-14 0Z" fill="#b28665"/><path d="M5 10c3 2 11 2 14 0v5c-4 2-11 2-14 0Z" fill="#e3caa4"/><ellipse cx="12" cy="6" rx="7" ry="2.5" fill="#d4c6aa"/><path d="m10 6 4-.2M8 17v1" stroke-width="1"/>',
     med: '<path d="M3 8h18v13H3z" fill="#ecddc2"/><path d="M8 8V5h8v3m-4 3v7m-3-4h6"/>',
+    water: '<path d="M12 2C10 6 5 10 5 15a7 7 0 0 0 14 0c0-5-5-10-7-13Z" fill="#9dbbb4"/><path d="M8 15c0 2 1 4 4 4"/>',
     flag: '<path d="M5 21V3m0 1c4-3 8 4 15 0l-2 5 2 3c-6 4-11-3-15 0" fill="currentColor" fill-opacity=".18"/>',
     home: '<path d="m2 11 10-8 10 8-2 1v9h-6v-6h-4v6H4v-9Zm14-5V3h3v5"/>',
     door: '<path d="M4 21h16M7 20V3h11v18M9 5l7 2v12l-7 2Z"/><path d="M13.5 12h.1"/>',
@@ -55,6 +68,25 @@ const icon = (() => {
     radio: '<path d="m5 8 13-6M3 8h18v12H3z" fill="#d3c6a1"/><path d="M6 12h6m-6 3h6m-6 2h5"/><circle cx="17" cy="14" r="2"/>',
     heart: '<path d="M12 21 3.5 12C-2 5 6 0 12 7c6-7 14-2 8.5 5Z" fill="#c58c74"/>',
     arrow: '<path d="M3 12h16m-6-6 6 6-6 6"/>',
+    timber: '<path d="m3 16 13-13 5 2L8 19Z" fill="#d5ae79"/><path d="M3 16v4l5 2v-3L21 5v4L8 22" fill="#aa805a"/><path d="m10 12 6-6" fill="none"/>',
+    key: '<circle cx="7.5" cy="8" r="4.7" fill="#d8b576"/><circle cx="7" cy="7.5" r="1.25" fill="#504b40" stroke="none"/><path d="m11 10 10 8-2 3-3-2 1-2-2-1-2 1-4-5Z" fill="#c59f63"/>',
+    damper: '<path d="m5 17 4-5 4 3-4 5Z" fill="#c6a579"/><path d="m9 12 5-7 4 3-5 7Z" fill="#98afa6"/><path d="m13 7 4 3m-6-1 4 3"/><circle cx="18" cy="5" r="2.4" fill="#aebdb6"/><circle cx="5" cy="19" r="2.4" fill="#b9a789"/>',
+    muffler: '<path d="M2 17h3l3-3m8-5 3-4h3" fill="none"/><path d="m6 13 7-7 5 1 1 4-7 7-5-1Z" fill="#a1b4ab"/><path d="m9 12 4 4m-1-7 4 4"/>',
+    consumption: '<path d="M3 17a9 9 0 1 1 18 0Z" fill="#b0beb0"/><path d="m6 12 2 1m4-6v2m6 3-2 1m-4 2 4-5"/><circle cx="12" cy="15" r="1.5" fill="#9d654d"/><path d="M7 20h10"/>',
+    foldedMap: '<path d="m2 6 6-3 8 3 6-3v15l-6 3-8-3-6 3Z" fill="#c7c7a6"/><path d="M8 3v15m8-12v15" fill="none"/><path d="m4 14 2-3 6 1 2-3 6-1" fill="none" stroke="#925e47"/>',
+    washer: '<rect x="4" y="2.5" width="16" height="19" rx="1.5" fill="#93a8a2"/><path d="M4 7h16m-13-2h3m5 0h2"/><circle cx="12" cy="14" r="4.8" fill="#526b69"/><path d="M8.8 14q2-2 4 .1t2.6-.3"/>',
+    bread: '<path d="M3 16C2 12 9 4 15 3c6-1 8 4 5 9s-10 10-14 8c-2-1-3-2-3-4Z" fill="#c69a68"/><path d="m14 5 3 3m-7 .5 3 3m-7 1 3 3"/>',
+    basket: '<path d="m3 10 2 10h14l2-10Z" fill="#b69d75"/><path d="M2 9h20M6 9l5-6m7 6-5-6m-5 10 1 4m3-4v4m4-4-1 4"/>',
+    bed: '<path d="M3 7v14m18-8v8M3 16h18v-3L9 10v5" fill="#9aa89a"/><path d="M3 12h6"/><circle cx="6" cy="10" r="2" fill="#d0bb98"/>',
+    office: '<path d="m4 21 1-17 10-2 4 3v16Z" fill="#99aaa2"/><path d="M15 3v18m-7-14h3m-3 4h3m-3 4h3m-2 6v-3h3v3"/>',
+    school: '<path d="m2 9 10-5 10 5-10 5Z" fill="#9bb6a5"/><path d="M6 12v4q6 5 12 0v-4m3-2v7m-1 2 1-2 1 2"/>',
+    book: '<path d="M2 5q6-2 10 2 4-4 10-2v13q-5-2-10 2-5-4-10-2Z" fill="#c3bfa4"/><path d="M12 7v13m-7-11 4 1m6 0 4-1"/>',
+    fireHelmet: '<path d="M4 15c0-6 3-10 8-11 5 1 8 5 8 11l2 2c-5 2-15 2-20 0Z" fill="#af8270"/><path d="m10 4 2-2 2 2m-5 5 3-1 3 1-1 4-2 1-2-1ZM6 16h12"/>',
+    locate: '<circle cx="12" cy="12" r="7"/><path d="M12 2v4m0 12v4M2 12h4m12 0h4"/><circle cx="12" cy="12" r="2.5" fill="currentColor"/>',
+    fit: '<path d="M3 9V3h6m6 0h6v6m0 6v6h-6m-6 0H3v-6"/><path d="m8 13 3-5 5 4-3 4Z" fill="#b4bda4"/>',
+    ordinary: '<path d="M4 21v-4l5-3 6 1 4 3v3Z" fill="#91a598"/><path d="m7 6 3-3 7 2 1 5-3 5-5-1-2-3Z" fill="#b5bd9f"/><path d="m9 8 2 1m4 0 2-1m-5 4 2 .3"/>',
+    fast: '<path d="M2 8h5m-6 4h5m-3 4h4"/><path d="m8 20 2-6 5-3 4 2-1 4-4 1-2 3Z" fill="#c39978"/><path d="m12 6 4-4 5 2-1 5-4 3-4-2Z" fill="#d0b596"/><path d="m16 7 3-1"/>',
+    heavy: '<path d="m2 21 1-8 5-3h9l5 4v7Z" fill="#a77f77"/><path d="m7 6 2-3h7l3 4-2 6-6 1-4-4Z" fill="#baa391"/><path d="m8 7 4 2 5-2m-13 8 5 1-1 4m12-5-5 1 1 4"/>',
   };
   return (name) =>
     '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +

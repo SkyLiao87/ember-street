@@ -32,6 +32,10 @@ const WatchAudio = (() => {
   const tone = (at, life, low, high, gain, attack = 0.004, decay = 2.4) =>
     ({ at, life, low, high, gain, attack, decay, noise: false });
   const cues = {
+    siren: [tone(0, .94, 172, 301, .32, .19, .62), tone(.03, .86, 344, 602, .095, .18, .77),
+      tone(.69, .86, 282, 161, .20, .15, .87), noise(.02, .44, 150, 730, .055, .09)],
+    allClear: [tone(0, .37, 376, 365, .20, .024), tone(.43, .48, 261, 249, .18, .035)],
+
     swing: [noise(0, .092, 510, 3000, .48, .022), tone(.012, .059, 246, 128, .08)],
     hit: [noise(0, .065, 460, 4600, .69), tone(.006, .094, 208, 95, .30)],
     counter: [noise(0, .086, 680, 5100, .69), tone(.008, .13, 293, 111, .34), tone(.035, .082, 690, 352, .14)],

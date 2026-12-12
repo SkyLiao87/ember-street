@@ -9,7 +9,7 @@ struct EmberStreetApp: App {
     var body: some Scene {
         WindowGroup {
             GameShell(game: game)
-                .preferredColorScheme(.light)
+                .preferredColorScheme(game.daylight ? .light : .dark)
                 .statusBarHidden(true)
                 .persistentSystemOverlays(.hidden)
                 .onChange(of: lifecycle) { _, phase in game.setActive(phase == .active) }
@@ -32,20 +32,20 @@ enum StreetShot: String, Equatable {
         switch (self,day) {
         case (.dawn,2): return "truck-dawn"
         case (.dawn,3): return "garage-dawn"
-        case (.dusk,2): return "lantern-night"
+        case (.dusk,2): return "ending-apart"
         case (.dusk,3): return "heavy-night"
-        default: return rawValue
+        default: return "menu"
         }
     }
 
     func lines(day: Int) -> [String] {
         switch (self,day) {
-        case (.arrival,_): return ["白天，街上还有活人的脚步。", "天黑前，你得找到一扇能关上的门。"]
+        case (.arrival,_): return ["西岸的钟还在走，天空始终漆黑。", "听见警报之前，找一扇能关上的门。"]
         case (.dusk,2): return ["又到了落闸的时候。", "这一次，门外的脚步更密了。"]
         case (.dusk,3): return ["街那头传来一阵钝响。", "这次，有个大家伙也在往这里走。"]
         case (.dusk,_): return ["落闸，熄灯。", "它们顺着声音，找到了这扇门。"]
         case (.dawn,2): return ["街口安静下来了。", "有两个人正在诊所门前装货。"]
-        case (.dawn,_): return ["天亮前，有东西撞开了路边的工具箱。", "检修钥匙还在里面。"]
+        case (.dawn,_): return ["警报声盖住了动静。路边的工具箱被撞开了。", "检修钥匙还在里面。"]
         }
     }
 }
@@ -54,12 +54,30 @@ enum Screen: Equatable {
     case loading, menu, play, cut(StreetShot), victory, defeat, results
 }
 
+enum StreetMode: String, CaseIterable {
+    case campaign, classic
+
+    var title: String {
+        switch self {
+        case .campaign: return streetCopy("五户重建", "Rebuild West Bank")
+        case .classic: return streetCopy("西岸围城", "West Bank Siege")
+        }
+    }
+
+    var subtitle: String {
+        switch self {
+        case .campaign: return streetCopy("十五轮 · 诊所、货运与全城复电", "15 cycles · Restore the clinic, freight line and power")
+        case .classic: return streetCopy("三轮 · 从旧公寓守到重躯来临", "3 sieges · Hold the block through the Brute's arrival")
+        }
+    }
+}
+
 enum GamePanel: String, Equatable {
-    case pause, settings, guide, restart, places, location, vehicle, workshop, bag, records
-    case recruit, move, supply, radio, materials, beginNight, credits
+    case pause, settings, guide, restart, places, location, vehicle, workshop, bag, body, records
+    case recruit, move, supply, radio, materials, beginNight, credits, saveSlots, campaign
 
     var pausesTime: Bool {
-        [.pause, .settings, .guide, .restart, .records, .credits, .beginNight, .places, .location, .vehicle].contains(self)
+        [.pause, .settings, .guide, .restart, .records, .credits, .beginNight, .places, .location, .vehicle, .saveSlots, .campaign].contains(self)
     }
 }
 
@@ -71,9 +89,12 @@ final class GameSession: ObservableObject {
     @Published var navigation: NavigationMap?
     @Published var cityAtlas: CityAtlas?
     @Published var bootError = ""
+    @Published private(set) var newMode: StreetMode = .campaign
     @Published var bootProgress = 0.08
     @Published var localMotion = UserDefaults.standard.bool(forKey: "ember.mobile.reduce")
+    @Published private(set) var daylight = WorldEdition.daylight
     @Published private(set) var language = GameLanguage.selected
+    @Published var readingLetters = false
     var systemMotion = false { didSet { street.reducedMotion = reducedMotion } }
     var reducedMotion: Bool { systemMotion || localMotion }
     let street = StreetScene(size: CGSize(width: 874, height: 402))
@@ -91,6 +112,7 @@ final class GameSession: ObservableObject {
         street.cityArt = { [weak self] id in self?.engine?.cityArt(id) }
         street.useMark = { [weak self] id in self?.sceneInput("sceneMark",id) }
         street.walk = { [weak self] p in self?.sceneInput("sceneTap",["x":p.x,"y":p.y]) }
+        street.aimLamp = { [weak self] p in self?.sceneInput("sceneAim",["x":p.x,"y":p.y]) }
         street.hold = { [weak self] p in self?.sceneInput("sceneHold",["x":p.x,"y":p.y]) }
         street.reducedMotion = reducedMotion
     }
@@ -135,25 +157,54 @@ final class GameSession: ObservableObject {
         street.reducedMotion = reducedMotion
     }
 
+    func setEdition(daylight enabled: Bool) {
+        engine?.action("edition", enabled ? "daylight" : "evernight")
+        daylight=WorldEdition.daylight
+        if let frame=engine?.view() { street.present(frame) }
+        refreshDetails()
+        updateHUD()
+    }
+
     func setLanguage(_ choice: GameLanguage) {
         GameLanguage.selected = choice
         UserDefaults.standard.set(choice.rawValue, forKey: GameLanguage.key)
+        engine?.setLanguage(choice)
         language = choice
+        refreshDetails()
+        updateHUD()
     }
 
     func requestNew() {
-        if status.alive && status.ending == nil { show(.restart) }
+        requestNew(mode: status.mode)
+    }
+
+    func requestNew(mode: StreetMode) {
+        newMode = mode
+        if status.hasSave(mode) { show(.restart, nested: panel != nil) }
         else { startNew() }
     }
 
     func startNew() {
-        engine?.action("reset")
+        engine?.action(newMode == .campaign ? "newCampaign" : "reset")
+        readingLetters = false
         cityAtlas=nil
         navigation=nil
         panel = nil
         parents = []
         status = engine?.status() ?? status
+        refreshDetails()
         screen = .cut(.arrival)
+    }
+
+    func loadSlot(_ mode: StreetMode) {
+        guard status.hasSave(mode) else { return }
+        engine?.action("loadMode", mode.rawValue)
+        readingLetters = false
+        cityAtlas = nil
+        navigation = nil
+        status = engine?.status() ?? status
+        refreshDetails()
+        resume()
     }
 
     func resume() {
@@ -164,7 +215,29 @@ final class GameSession: ObservableObject {
         } else {
             engine?.action("resume")
             status = engine?.status() ?? status
+            refreshDetails()
             screen = .play
+        }
+    }
+
+    func campaignAction(_ id: String) {
+        engine?.action("close")
+        panel = nil
+        parents = []
+        engine?.action("campaign", id)
+        if id == "retry" || id == "continue" {
+            cityAtlas = nil
+            navigation = nil
+            status = engine?.status() ?? status
+            refreshDetails()
+            if status.ending == nil {
+                engine?.action("resume")
+                screen = .play
+            } else {
+                showEnding()
+            }
+        } else {
+            updateHUD()
         }
     }
 
@@ -230,6 +303,14 @@ final class GameSession: ObservableObject {
         act(kind, id)
     }
 
+    func useProvision(_ id: String) {
+        if id == "train" || id == "boil" {
+            parents.removeAll()
+            dismiss()
+        }
+        act("provision",id)
+    }
+
     func startWatch() {
         dismiss()
         act("night")
@@ -262,10 +343,8 @@ final class GameSession: ObservableObject {
     }
 
     private func advance(_ dt: Double) -> WorldFrame? {
-        guard let engine else { return nil }
-        if active && screen == .play && !(panel?.pausesTime ?? false) {
-            engine.step(dt)
-        }
+        guard let engine, active, screen == .play, panel?.pausesTime != true else { return nil }
+        engine.step(dt)
         frameTime += dt
         hudTime += dt
         detailTime += dt
@@ -297,6 +376,7 @@ final class GameSession: ObservableObject {
             panel = nil
             parents = []
             engine?.action("close")
+            refreshDetails()
             screen = .cut(now.night ? .dusk : .dawn)
             return
         }

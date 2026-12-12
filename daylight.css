@@ -1,0 +1,173 @@
+/* Original daylight palette and title treatment. Shared layout lives in style.css. */
+:root { --ink: #263b32; --ink2: #36473b; --paper: #f7f4e9; --dim: #616c5d; --line: #c6c7b6; --rust: #a54c2d; }
+body { background: rgb(235, 232, 217); }
+button:focus-visible, canvas:focus-visible { outline: rgb(202, 121, 67) solid 3px; }
+.mast { background: rgb(38, 58, 50); }
+.iconbtn:hover { background: rgba(255, 255, 255, 0.09); }
+.viewport { background: rgb(239, 238, 222); }
+.map-heading { text-shadow: rgb(244, 241, 223) 0px 1px 3px; }
+.map-kicker { color: rgb(105, 120, 100); }
+.submap { color: rgb(102, 110, 96); }
+.compass { border: 1px solid rgba(137, 146, 131, 0.48); }
+.compass i { background: linear-gradient(90deg, rgb(56, 76, 61) 50%, rgb(173, 121, 88) 50%); }
+.marker { color: rgb(38, 58, 50); background: rgba(247, 243, 228, 0.97); }
+.marker.base { background: rgb(45, 75, 60); }
+.radio-strip { border: 1px solid rgb(157, 169, 145); background: rgb(228, 235, 223); color: rgb(45, 75, 62); }
+.radio-choice { color: rgb(41, 63, 52); background: rgb(237, 240, 228); border: 1px solid rgb(161, 174, 152); }
+.radio-choice:hover, button.radio-strip:hover { background: rgb(219, 230, 214); }
+.radio-reading { color: rgb(54, 83, 66); }
+.quest-item { color: rgb(106, 76, 54); }
+.marker.used { color: rgb(108, 117, 100); background: rgb(228, 229, 215); }
+.marker small { border-left: 1px solid rgba(207, 219, 186, 0.4); }
+.map-key, .map-buttons { background: rgba(246, 243, 231, 0.93); border: 1px solid rgb(184, 189, 171); }
+.map-key { color: rgb(81, 94, 81); }
+.heavy-status { border: 1px solid rgb(203, 154, 112); background: rgba(54, 70, 63, 0.937); }
+.toast { background: rgba(38, 59, 50, 0.93); }
+.transition { background: rgb(54, 72, 61); border: 1px solid rgb(173, 151, 106); }
+.rail { border-left: 1px solid rgb(156, 170, 150); }
+.field-belt { background: rgb(236, 235, 218); }
+.field-buttons .small-act[aria-pressed="true"], .field-buttons .small-act[aria-pressed="true"]:hover { background: var(--ink); }
+.field-buttons .small-act[aria-pressed="true"] kbd { border-color: rgb(142, 156, 139); }
+.field-buttons .small-act:disabled { color: rgb(98, 105, 92); background: rgb(228, 229, 215); }
+.field-belt small { color: rgb(66, 85, 71); }
+.marker.bolt-marker { background: rgb(220, 233, 219); color: rgb(52, 85, 69); border-color: rgb(112, 140, 118); }
+.tab { color: rgb(119, 128, 113); }
+.tab.active::after { background: var(--ink); }
+.block { border-bottom: 1px solid rgb(205, 208, 189); }
+.en { color: rgb(120, 129, 111); }
+.objective { background: rgb(240, 229, 207); border-color: rgb(216, 192, 160) rgb(216, 192, 160) rgb(216, 192, 160) rgb(172, 107, 66); }
+.objective small { color: rgb(140, 77, 48); }
+.base-symbol, .face { border: 1px solid rgb(183, 191, 170); background: rgb(231, 234, 219); color: rgb(71, 96, 75); }
+.metric span { color: rgb(97, 112, 94); }
+.meter { background: rgb(223, 223, 204); }
+.resource { background: rgb(239, 238, 225); border: 1px solid rgb(211, 212, 194); }
+.resource small { color: rgb(92, 103, 89); }
+.face { background: rgb(238, 228, 212); }
+.rail-bottom { background: rgb(244, 241, 229); }
+#mainAction.holdable:active { background: rgb(49, 74, 57); }
+.primary { background: var(--ink); border: 1px solid var(--ink); }
+.secondary { border: 1px solid rgb(173, 180, 158); }
+.primary:hover { background: rgb(58, 84, 67); }
+.secondary:not(:disabled):hover, .small-act:not(:disabled):hover { background: rgb(232, 231, 216); }
+.primary kbd { background: rgba(255, 255, 255, 0.063); border-color: rgb(140, 155, 133); }
+.small-act { border: 1px solid rgb(189, 195, 174); background: rgb(238, 238, 223); }
+.cost { color: rgb(132, 89, 56); }
+.queued { background: rgb(229, 233, 215); }
+.log { color: rgb(101, 112, 94); }
+footer { border-top: 1px solid rgb(183, 189, 171); color: rgb(86, 99, 79); background: rgb(233, 233, 219); }
+kbd { color: rgb(81, 97, 78); border: 1px solid rgb(170, 178, 156); background: rgb(242, 243, 231); box-shadow: rgb(174, 181, 160) 0px 1px; }
+.night .compass i { background: linear-gradient(90deg, rgb(236, 223, 189) 50%, rgb(226, 151, 109) 50%); }
+.night .watch-track i { background: rgb(159, 189, 208); }
+dialog { background: rgb(247, 243, 229); }
+dialog::backdrop { background: rgba(27, 42, 36, 0.66); }
+.dialog-x { color: rgb(81, 97, 78); border-color: rgb(186, 193, 172); }
+.modal-inner p, .modal-inner li { color: rgb(86, 97, 78); }
+.vital { color: rgb(162, 86, 58) !important; }
+@media (max-width: 690px) {
+.viewport { border-bottom: 1px solid rgb(152, 166, 142); }
+}
+.stock-alert { color: rgb(144, 67, 49); }
+.marker.side-marker { background: rgb(231, 222, 203); color: rgb(81, 76, 58); }
+.marker.side-marker.away { background: rgb(229, 237, 222); color: rgb(48, 91, 74); }
+.marker.side-marker.returning { background: rgb(246, 225, 187); color: rgb(107, 57, 34); }
+.grade-work { border-bottom: 1px solid rgb(189, 195, 174); }
+.text-act { color: rgb(57, 87, 66); }
+.family-choices button, .grade-steps button { border: 1px solid rgb(187, 194, 174); background: rgb(245, 242, 229); color: rgb(65, 83, 64); }
+.grade-hero { background: rgb(236, 232, 214); border: 1px solid rgb(200, 199, 174); }
+.grade-hero small, .catalog-card small { color: rgb(120, 85, 54); }
+.grade-hero h4 { color: rgb(50, 75, 57); }
+.grade-hero p, .grade-current, .salvage-note p { color: rgb(68, 83, 66); }
+.grade-steps button[aria-pressed="true"] { background: rgb(226, 231, 213); }
+.grade-order:disabled { background: rgb(229, 228, 212); border-color: rgb(184, 186, 165); color: rgb(104, 107, 91); }
+.catalog-card { border: 1px solid rgb(189, 195, 172); background: rgb(242, 239, 223); color: rgb(55, 75, 56); }
+.catalog-card:hover { background: rgb(235, 233, 214); }
+.submap.footsteps { background: rgb(244, 223, 187); color: rgb(117, 62, 36); }
+.marker.pile-marker { background: rgb(241, 228, 202); color: rgb(81, 62, 40); }
+.qiao-tag { background: rgba(243, 239, 222, 0.875); color: rgb(54, 76, 64); }
+.qiao-tag small { color: rgb(75, 92, 77); }
+.material-picker { background: rgb(243, 237, 219); }
+.pick-plan { color: rgb(75, 92, 77); }
+.pick-danger { color: rgb(138, 78, 48); }
+.pick-kind { border: 1px solid rgb(183, 190, 169); background: rgb(250, 246, 232); }
+.pick-kind small { color: rgb(87, 101, 84); }
+.pick-kind button { color: rgb(49, 78, 61); }
+.watch-table { color: rgb(51, 72, 62); }
+.watch-table td, .watch-table th { border-bottom: 1px solid rgb(201, 196, 175); }
+.guard-duty { border-top: 1px solid rgb(201, 196, 175); }
+.guard-duty b { color: rgb(52, 76, 63); }
+.guard-duty small, .modal-inner .guard-receipt { color: rgb(82, 104, 80); }
+.guard-duty button { background: rgb(229, 236, 222); border: 1px solid rgb(150, 163, 139); color: rgb(50, 77, 61); }
+.guard-duty button:hover { background: rgb(212, 227, 204); }
+.guard-pay .pay-cargo { color: rgb(121, 88, 46); }
+.pay-items button { background: rgb(243, 239, 223); border: 1px solid rgb(152, 164, 140); }
+.cart-duty { border-color: rgb(184, 149, 103); background: rgb(242, 232, 212); }
+.marker.cart-marker { background: rgb(241, 220, 184); }
+.front { background: radial-gradient(at 87% 38%, rgb(60, 81, 68), rgb(26, 43, 36) 62%, rgb(23, 36, 31)); }
+#frontNight { opacity: 0; }
+.front[data-view="menu"] .front-scene { inset: 50% clamp(24px, 4vw, 84px) auto auto; width: min(64vw, 1110px, 143dvh); aspect-ratio: 1480 / 866; transform: translateY(-50%); border: 1px solid rgb(182, 162, 127); outline: rgba(156, 140, 100, 0.36) solid 1px; outline-offset: 7px; border-radius: 3px; background: rgb(236, 230, 210); box-shadow: rgba(10, 23, 20, 0.68) 0px 25px 87px; }
+.front[data-view="menu"] .front-scene::after { background: linear-gradient(145deg, rgba(255, 230, 182, 0.204), transparent 48%, rgba(32, 58, 41, 0.08)); box-shadow: rgba(76, 75, 46, 0.15) 0px 0px 35px inset; }
+.front[data-view="intro"] .front-scene #frontNight { animation: 1.85s ease-in-out 0s 1 normal both running intro-dissolve; }
+@keyframes intro-dissolve {
+  0%, 15% { opacity: 1; }
+  100% { opacity: 0; }
+}
+.phase-veil.sweep[data-tone="day"] { background: rgb(240, 219, 174); }
+.city-chart { border: 1px solid rgb(169, 180, 159); background: rgb(227, 232, 214); }
+.city-north { color: rgb(57, 90, 71); background: rgba(250, 246, 233, 0.91); }
+.city-tools button, .city-pin-actions button, #mapPinForm button { border: 1px solid rgb(163, 175, 152); background: rgb(248, 244, 232); }
+.city-tools button:hover, .city-pin-actions button:hover, #mapPinForm button:hover { background: rgb(227, 232, 211); }
+.city-map-key { background: rgba(250, 246, 233, 0.933); }
+.city-map-key i { background: rgb(41, 93, 71); }
+.city-picked small { color: rgb(76, 102, 86); }
+.city-fit-route { border: 1px solid rgb(163, 175, 152); background: rgb(248, 244, 232); color: rgb(57, 90, 71); }
+.city-fit-route:hover { background: rgb(227, 232, 211); }
+.city-fuel-note { color: rgb(76, 102, 86); }
+.city-dusk { background: rgb(241, 225, 210); color: rgb(119, 62, 45); }
+#mapPinName { border: 1px solid rgb(163, 175, 152); background: rgb(255, 250, 240); }
+.city-sheet .city-note { color: rgb(121, 90, 61); }
+.city-pins button { border: 1px solid rgb(170, 180, 151); background: rgb(238, 238, 221); }
+.city-pins button[aria-pressed="true"] { background: rgb(230, 220, 198); }
+.city-pins svg { color: rgb(157, 85, 57); }
+.city-pins small { color: rgb(82, 104, 84); }
+.city-pins [data-pin="home"] svg { color: rgb(80, 102, 83); }
+#mapVehicles svg { color: rgb(82, 113, 129); }
+#mapDepots svg { color: rgb(86, 105, 79); }
+.vehicle-strip { background: rgb(238, 240, 225); border: 1px solid rgb(163, 175, 152); }
+.vehicle-strip small { color: rgb(76, 102, 86); }
+.transport-pack { color: rgb(76, 102, 86); }
+.vehicle-stats span { border: 1px solid rgb(169, 180, 159); }
+.vehicle-hud { color: rgb(33, 76, 59); background: rgba(250, 246, 233, 0.95); border: 1px solid rgb(125, 154, 134); }
+.vehicle-hud button { background: rgb(239, 228, 208); color: rgb(96, 68, 49); }
+.vehicle-hud button[aria-pressed="true"] { background: rgb(222, 234, 217); color: rgb(33, 76, 59); }
+.location-sheet .location-description { color: rgb(80, 102, 84); }
+.route-hud { color: rgb(33, 76, 59); background: rgba(250, 246, 233, 0.95); border: 1px solid rgb(125, 154, 134); }
+.relay-hud { border-color: rgb(165, 131, 78); }
+.gate-shift-group { border-inline-start: 3px solid rgb(113, 138, 118); }
+.route-hud button { background: rgb(229, 232, 216); }
+.ending-screen { background: rgb(246, 239, 222); }
+.ending-scene { background: rgb(196, 187, 153); }
+.dawn .ending-scene::after { background: linear-gradient(153deg, rgba(255, 215, 153, 0.42), transparent 54%, rgba(72, 58, 38, 0.15)); }
+.result-links button { color: rgb(65, 90, 75); }
+.settlement-outcome { background: rgb(228, 232, 214); color: rgb(52, 74, 57); border: 1px solid rgb(167, 178, 155); }
+.settlement-outcome.has-lost { background: rgb(239, 225, 212); border-color: rgb(203, 169, 149); color: rgb(115, 62, 50); }
+.settlement-stats div { background: rgb(235, 230, 212); border-color: rgb(169, 120, 80) rgb(210, 201, 177) rgb(210, 201, 177); }
+.settlement-stats dt { color: rgb(77, 94, 75); }
+@media (max-width: 760px) and (orientation: portrait) {
+.front[data-view="menu"] .front-scene { inset: 0px 0px auto; transform: none; width: 100%; height: min(52dvh, 435px); aspect-ratio: auto; border: 0px; border-radius: 0px; outline: 0px; box-shadow: none; }
+.front[data-view="menu"] .front-scene::after { background: linear-gradient(0deg, rgb(26, 43, 36) 1%, rgba(26, 43, 36, 0.08) 43%); box-shadow: none; }
+}
+@media (max-height: 480px) and (orientation: landscape) {
+.front[data-view="menu"] .front-scene { width: min(49vw, 143dvh); }
+}
+dialog[data-view="gameover"] { background: rgb(29, 43, 40); }
+.gameover-art img { filter: saturate(0.82) contrast(1.06); }
+.campaign-sheet { color: rgb(49, 72, 62); background: rgb(238, 237, 222); }
+.campaign-sheet .chapter-illustration { border: 1px solid rgb(174, 184, 169); }
+.campaign-sheet header small { color: rgb(83, 105, 89); }
+.project-option { border: 1px solid rgb(179, 187, 170); background: rgb(247, 246, 235); color: rgb(48, 69, 60); }
+.project-option:not(:disabled):hover { background: rgb(225, 233, 218); border-color: rgb(112, 137, 120); }
+.project-option small { color: rgb(86, 104, 90); }
+.project-letter { border-left: 3px solid rgb(135, 156, 128); }
+.project-crew li { border-top: 1px solid rgb(198, 204, 189); }
+:root { color-scheme: light; }
+#frontNight[hidden] { display:none; }

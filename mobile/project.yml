@@ -25,6 +25,10 @@ targets:
         buildPhase: resources
       - path: ../equipment.js
         buildPhase: resources
+      - path: ../survival.js
+        buildPhase: resources
+      - path: ../campaign.js
+        buildPhase: resources
       - path: ../game.js
         buildPhase: resources
       - path: ../assets/LICENSE-Inkline-Town.txt

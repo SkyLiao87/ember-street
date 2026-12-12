@@ -24,6 +24,38 @@ test("the crew takes one load at 11:00 and leaves the street at 14:00", () => {
   assert.equal(world.newDelivery(2, "night", 1).status, "gone");
 });
 
+test("the watch briefing lists only daylight supplies still on offer", () => {
+  const s = world.fresh();
+  const remaining = () => Array.from(world.suppliesBeforeDusk(s));
+  assert.deepEqual(remaining(), []);
+
+  s.day = 2;
+  assert.deepEqual(remaining(), ["老乔的补给车", "电台补给", "诊所周转箱"]);
+  s.place = s.base;
+  assert.equal(world.reserveDrop(s, "gatePanel"), true);
+  s.delivery.status = "hauling";
+  s.salvaged = {2:true};
+  assert.deepEqual(remaining(), ["卸货分成与手推车", "备用护板"]);
+  s.elapsed = world.delivery.leavesAt;
+  assert.deepEqual(remaining(), []);
+
+  s.day = 3;
+  s.elapsed = 0;
+  assert.deepEqual(remaining(), ["液压缓冲器", "电台补给", "车间备品箱"]);
+  s.part = "key";
+  assert.ok(remaining().includes("液压缓冲器"));
+  s.part = "vehicle";
+  assert.ok(!remaining().includes("液压缓冲器"));
+  s.campaign = {};
+  s.part = "key";
+  assert.equal(world.dayOpportunity(s).id,"damper");
+  assert.ok(!remaining().includes("液压缓冲器"));
+  s.day = 4;
+  assert.equal(world.dayOpportunity(s).id,"damper");
+  s.phase = "night";
+  assert.deepEqual(remaining(), []);
+});
+
 test("a stripped street still offers each day's encounter exactly at the right location", () => {
   const s = world.fresh();
   for (const site of Object.values(s.sites)) site.looted.fill(true);

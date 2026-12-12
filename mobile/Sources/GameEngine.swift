@@ -4,9 +4,21 @@ import SpriteKit
 import SwiftUI
 import UIKit
 
-struct WorldPoint: Decodable {
+struct WorldPoint: Decodable, Equatable {
     var x: Double
     var y: Double
+}
+
+struct SceneLamp: Decodable {
+    let x,y,z,radius: Double
+    let kind: String
+    let visible: Bool?
+}
+
+struct HallLight: Decodable, Equatable {
+    let x,y,radius,angle: Double
+    let color: String
+    let points: [[Double]]
 }
 
 struct MapMark: Decodable, Identifiable {
@@ -16,14 +28,21 @@ struct MapMark: Decodable, Identifiable {
     var y: Double
     var label: String?
     var empty: Bool?
+    var cupboard: String?
+    var storageArt: String?
     var icon: String?
     var lift: Double?
+    var seconds: Int?
 
     var title: String { label ?? id }
+    var propTexture: String? { storageArt ?? cupboard.map { "cupboard-"+$0 } }
     var symbol: String { gameSymbol(icon ?? type) }
 }
 
 struct WorldActor: Decodable {
+    var followingTin: Bool?
+    var returningTin: Bool?
+    var relayOwner: String?
     var x: Double
     var y: Double
     var id: Int?
@@ -58,6 +77,20 @@ struct ThreatZone: Decodable {
     var heavy: Bool
 }
 
+struct RebuiltLandmark: Decodable, Equatable {
+    let id: String
+    let site: String
+    let x: Double
+    let y: Double
+    let online: Bool
+    let visible: Bool?
+}
+
+struct GateTrestles: Decodable, Equatable {
+    let x,y: Double
+    let made: Int
+}
+
 struct WorldFrame: Decodable {
     var place: String
     var outdoor: Bool
@@ -76,18 +109,29 @@ struct WorldFrame: Decodable {
     var search: Double?
     var target: WorldPoint?
     var route: [WorldPoint]
+    var guideLane: String?
+    var linenChalk: [LinenArrow]?
     var aiming: Bool
     var range: Double
     var warning: ThreatZone?
     var effects: [WorldEffect]
     var night: Bool
+    var daylight: Bool
+    var hallPools: [HallLight]?
+    var lights: [SceneLamp]
     var lamp: Bool
     var door: WorldPoint
     var atBase: Bool
+    var landmarks: [RebuiltLandmark]?
+    var nightPower: String?
+    var clinicStock: Int?
+    var litPorches: [WorldPoint]?
+    var shiftBench: GateTrestles?
 }
 
 struct VehicleFrame: Decodable {
     var id: String
+    var type: String?
     var x: Double
     var y: Double
     var dir: Int
@@ -136,12 +180,24 @@ struct CityAtlas: Decodable {
     var plots: [AtlasRect]
 }
 
+struct LinenArrow: Decodable {
+    let lane: String
+    let points: [WorldPoint]
+}
+
+struct LinenOption: Decodable, Identifiable {
+    let id, name: String
+    let seconds: Int
+    let active: Bool
+}
+
 struct MapLocation: Decodable {
     var x: Double
     var y: Double
     var id: String?
     var name: String
     var area: String
+    var linenLane: String?
     var blocked: Bool?
     var point: WorldPoint { WorldPoint(x:x,y:y) }
     var isBase: Bool { id == "home" }
@@ -153,6 +209,35 @@ struct MapPin: Decodable, Identifiable {
     var name: String
     var x: Double
     var y: Double
+}
+
+struct MapWork: Decodable, Identifiable {
+    let id: String
+    let name: String
+    let icon: String
+    let x: Double
+    let y: Double
+    let online: Bool
+
+    var symbol: String {
+        switch icon {
+        case "water": return "drop.fill"
+        case "lamp": return "bolt.fill"
+        default: return "tram.fill"
+        }
+    }
+}
+
+struct PatrolStop: Decodable, Identifiable {
+    let id, name, icon, detail, address: String
+    let x, y: Double
+}
+
+struct PatrolSupplies: Decodable {
+    let atLinenFork: Bool?
+    let chart, satchel, medicalTaken: Bool
+    let fuses, covers, quietLeft: Int
+    let canWear: Bool
 }
 
 struct NavigationMap: Decodable {
@@ -175,6 +260,15 @@ struct NavigationMap: Decodable {
     var fuelMessage: String
     var depotMessage: String
     var stations: [FuelStop]
+    var works: [MapWork]?
+    var patrol: [PatrolStop]?
+    var linenOptions: [LinenOption]?
+    var linenAlternate: [WorldPoint]?
+    var linenCover: String?
+    var canWear: Bool?
+    var alleyTins: Int?
+    var alleyTinSpot: WorldPoint?
+    var tinHint: String?
     var depots: [DepotStop]
     var vehicles: [VehicleMarker]
 }
@@ -187,6 +281,7 @@ struct VehicleMarker: Decodable, Identifiable {
     var oil: String
     var count: Int
     var capacity: Int
+    var cargo: String?
 }
 
 struct FuelStop: Decodable, Identifiable {
@@ -236,6 +331,13 @@ struct CityTile: Decodable, Identifiable {
     var buildings: [String]
 }
 
+struct GateCall: Decodable, Equatable {
+    let text: String
+    let button: String
+    let action: String
+    let note: String
+}
+
 struct WatchStatus: Decodable, Equatable {
     var day = 1
     var night = false
@@ -245,6 +347,9 @@ struct WatchStatus: Decodable, Equatable {
     var base = "旧公寓"
     var clock = "08:00"
     var seconds = 135
+    var mutation: Int?
+    var exposure: Int?
+    var cabinetReading: String?
     var life = 100
     var door = 96
     var maxDoor = 96
@@ -252,6 +357,9 @@ struct WatchStatus: Decodable, Equatable {
     var alert = ""
     var routeName = ""
     var routeText = ""
+    var shiftProgress: String?
+    var shiftSummary: String?
+    var relay: GateCall?
     var cartLoaded = false
     var driving = false
     var vehicleOil = "0.0"
@@ -283,11 +391,44 @@ struct WatchStatus: Decodable, Equatable {
     var moves = 0
     var recruited = false
     var reason = ""
+    var campaign: Bool?
+    var chapter: String?
+    var totalNights: Int?
+    var outcomeText: String?
+    var outcomeStory: String?
+    var outcome: String?
+    var completedDay: Int?
+    var continued: Bool?
+    var hasClassic: Bool?
+    var hasCampaign: Bool?
+
+    var mode: StreetMode { campaign == true ? .campaign : .classic }
+    var nightCount: Int { totalNights ?? (mode == .campaign ? 15 : 3) }
+    var cycleLabel: String { WorldEdition.daylight ? streetCopy("第\(nightWord(day))天", "Day \(day)") : streetCopy("第\(nightWord(day))轮", "Cycle \(day)") }
+    var phaseLabel: String { if WorldEdition.daylight { return night ? streetCopy("守夜","Night watch") : streetCopy("白昼","Daylight") }; return night ? streetCopy("尸潮","Siege") : streetCopy("搜寻","Scavenge") }
+    var recordsTitle: String {
+        watched > 0 ? streetCopy("守望记录 · \(watched) 轮", "Siege log · \(watched)") : watchLabel
+    }
+    var victoryArtwork: String {
+        guard mode == .campaign else { return "menu" }
+        guard let outcome, ["together","apart","alone"].contains(outcome) else { return "campaign-power" }
+        return "ending-"+outcome
+    }
+    func hasSave(_ slot: StreetMode) -> Bool {
+        let active = mode == slot && (alive || ending != nil)
+        return (slot == .campaign ? hasCampaign : hasClassic) ?? active
+    }
 }
 
 struct Destination: Decodable, Identifiable {
     var id: String
     var name: String
+}
+
+struct WatchGroup: Decodable, Identifiable {
+    let id: String
+    let label: String
+    let count: Int
 }
 
 struct WorkshopRecipe: Decodable, Identifiable {
@@ -352,6 +493,7 @@ struct GateRecord: Decodable, Identifiable {
 }
 
 struct WatchRecord: Decodable, Identifiable {
+    var relay: String?
     var id: Int { day }
     var day: Int
     var rows: [GateRecord]
@@ -369,6 +511,7 @@ struct StreetEvent: Decodable {
 }
 
 struct MaterialSelection: Decodable {
+    var satchel: Bool?
     var stock: [String: Int]
     var selected: [String: Int]
     var capacity: Int
@@ -427,11 +570,72 @@ struct SupplyDeal: Decodable {
     var seize: String
 }
 
+struct CampaignAction: Decodable, Identifiable {
+    let id: String
+    let group: String?
+    let label: String
+    let note: String
+    let enabled: Bool
+}
+
+struct CampaignNeighbor: Decodable {
+    let name: String
+    let state: String
+}
+
+struct DistrictLetter: Decodable {
+    let day: Int
+    let title: String
+    let from: String
+    let to: String
+    let state: String
+    let note: String
+    let slots: Int
+    let carrier: String?
+
+    var cargoSize: String {
+        streetCopy("\(slots) 货位","\(slots) cargo slot"+(slots == 1 ? "" : "s"))
+    }
+}
+
+struct ParcelReceipt: Decodable {
+    let day: Int
+    let text: String
+}
+
+struct CampaignJournal: Decodable {
+    var shiftReceipt: String?
+    var relayPlan: String?
+    var relayReceipt: String?
+    let chapter: String
+    let story: String
+    let art: String
+    let goal: String
+    let lights: String
+    let actions: [CampaignAction]
+    let neighbors: [CampaignNeighbor]
+    let letters: [DistrictLetter]?
+    let receipts: [ParcelReceipt]?
+}
+
+struct ProvisionRow: Decodable, Identifiable {
+    let id, icon, name, detail: String
+    let enabled: Bool
+}
+
+struct BodySupplies: Decodable {
+    let fitness, satiety, hydration, mutation, exposure, rate: Int
+    let diet: [String]
+    let lots, tools: [ProvisionRow]
+}
+
 struct StreetDetails: Decodable {
+    var survival: BodySupplies?
+    var patrol: PatrolSupplies?
     var nearby: [MapMark] = []
     var event: MapMark?
     var drop: MapMark?
-    var cache: WorldPoint?
+    var cache: MapMark?
     var names: [Destination] = []
     var city: CitySurvey?
     var location: LocationMenu?
@@ -442,6 +646,8 @@ struct StreetDetails: Decodable {
     var recipes: [WorkshopRecipe] = []
     var equipment: [EquipmentFamily] = []
     var jobs: [WorkshopJob] = []
+    var duskSupplies: [String] = []
+    var watchForecast: [WatchGroup] = []
     var kits = 0
     var crate = 0
     var panels = 0
@@ -459,6 +665,7 @@ struct StreetDetails: Decodable {
     var watch: [WatchRecord] = []
     var events: [StreetEvent] = []
     var journal: [String] = []
+    var campaign: CampaignJournal?
 }
 
 private final class StreetSound {
@@ -477,7 +684,7 @@ private final class StreetSound {
     func load() {
         let names = ["swing", "hit", "counter", "finish", "heavyFinish", "fall", "heavyFall",
                      "guard", "gate", "breach", "hurt", "lan", "windup", "warning", "slam",
-                     "braceSlam", "bowRelease", "boltHit", "tin"]
+                     "braceSlam", "bowRelease", "boltHit", "tin", "siren", "allClear"]
         for name in names {
             guard let url = Bundle.main.url(forResource: name, withExtension: "m4a") else { continue }
             clips[name] = (0..<2).compactMap { _ in
@@ -557,12 +764,15 @@ final class StreetEngine {
         context.setObject(save, forKeyedSubscript: "emberSave" as NSString)
         context.setObject(tone, forKeyedSubscript: "emberTone" as NSString)
         context.setObject(foley, forKeyedSubscript: "emberFoley" as NSString)
-        for name in ["engine-host", "city", "world", "households", "equipment", "game"] {
+        for name in ["engine-host", "localization", "city", "world", "households", "equipment", "survival", "campaign", "game"] {
             guard let url = Bundle.main.url(forResource: name, withExtension: "js") else { throw BootError.script(name) }
             context.evaluateScript(try String(contentsOf: url, encoding: .utf8), withSourceURL: url)
             if let error = exceptionText {
                 NSLog("Ember Street boot %@: %@", name, error)
                 throw BootError.script(name)
+            }
+            if name == "localization" {
+                context.evaluateScript("GameText.setLanguage")?.call(withArguments: [GameLanguage.selected.rawValue])
             }
         }
         guard let api = context.objectForKeyedSubscript("emberGame"), api.isObject else {
@@ -579,6 +789,9 @@ final class StreetEngine {
     }
 
     func step(_ dt: TimeInterval) { api.invokeMethod("step", withArguments: [dt]) }
+    func setLanguage(_ choice: GameLanguage) {
+        context.evaluateScript("GameText.setLanguage")?.call(withArguments: [choice.rawValue])
+    }
     func view() -> WorldFrame? { read("view", WorldFrame.self) }
     func status() -> WatchStatus? { read("status", WatchStatus.self) }
     func details() -> StreetDetails? { read("details", StreetDetails.self) }
@@ -604,7 +817,30 @@ final class StreetEngine {
 
 func gameSymbol(_ icon: String) -> String {
     switch icon {
+    case "fitness": return "dumbbell.fill"
+    case "mutation": return "waveform.path.ecg"
+    case "injector": return "syringe.fill"
+    case "water": return "drop.fill"
+    case "dirtyWater": return "exclamationmark.triangle.fill"
+    case "filter": return "line.3.horizontal.decrease.circle"
+    case "stove": return "flame.fill"
+    case "meat": return "fork.knife"
+    case "apple": return "leaf.fill"
+    case "patrolMap": return "map.fill"
+    case "fuse": return "bolt.circle"
+    case "shoeCovers": return "shoeprints.fill"
+    case "satchel": return "bag.fill"
     case "door", "side": return "door.left.hand.open"
+    case "home": return "house.fill"
+    case "cross": return "cross.fill"
+    case "washer": return "washer.fill"
+    case "bread": return "oven.fill"
+    case "basket": return "basket.fill"
+    case "bed": return "bed.double.fill"
+    case "office": return "building.2.fill"
+    case "school": return "graduationcap.fill"
+    case "book": return "book.fill"
+    case "fireHelmet": return "fire.extinguisher.fill"
     case "exit": return "rectangle.portrait.and.arrow.right"
     case "arrow", "passage": return "arrow.right"
     case "search", "loot": return "shippingbox"
@@ -612,6 +848,15 @@ func gameSymbol(_ icon: String) -> String {
     case "flag": return "flag.fill"
     case "person", "npc": return "person.fill"
     case "wood", "pile", "shelf": return "square.stack.3d.up"
+    case "timber": return "rectangle.split.3x1.fill"
+    case "key": return "key.fill"
+    case "damper": return "link"
+    case "muffler": return "engine.combustion.fill"
+    case "consumption": return "gauge.with.dots.needle.67percent"
+    case "ordinary": return "figure.stand"
+    case "fast": return "figure.run"
+    case "heavy": return "figure.strengthtraining.traditional"
+    case "diverted": return "lightbulb.fill"
     case "metal": return "gearshape.2.fill"
     case "cloth", "wrap", "pads": return "bandage"
     case "food": return "fork.knife"

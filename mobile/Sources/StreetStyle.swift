@@ -10,39 +10,46 @@ enum GameLanguage: String {
     static var selected = GameLanguage(rawValue: UserDefaults.standard.string(forKey: key) ?? "") ?? .english
 }
 
+enum WorldEdition {
+    static let key = "ember-street.single.v1.edition"
+    static var daylight: Bool { UserDefaults.standard.string(forKey:key) == "daylight" }
+}
+
 private enum GameCopy {
-    static let translation: JSValue? = {
+    static let context: JSContext? = {
         guard let url = Bundle.main.url(forResource: "localization", withExtension: "js"),
               let source = try? String(contentsOf: url, encoding: .utf8), let context = JSContext() else { return nil }
         context.evaluateScript(source, withSourceURL: url)
-        return context.evaluateScript("GameText.text")
+        return context
     }()
     static var cache: [String: String] = [:]
 }
 
 func streetText(_ source: String) -> String {
-    guard GameLanguage.selected == .english, source.unicodeScalars.contains(where: { (0x3400...0x9FFF).contains($0.value) }) else { return source }
-    if let result = GameCopy.cache[source] { return result }
-    let result = GameCopy.translation?.call(withArguments: [source, GameLanguage.english.rawValue])?.toString() ?? source
+    guard (GameLanguage.selected == .english || WorldEdition.daylight), source.unicodeScalars.contains(where: { (0x3400...0x9FFF).contains($0.value) }) else { return source }
+    let key=GameLanguage.selected.rawValue + (WorldEdition.daylight ? "/day/" : "/night/") + source
+    if let result = GameCopy.cache[key] { return result }
+    GameCopy.context?.evaluateScript("GameText.setDaylight")?.call(withArguments:[WorldEdition.daylight])
+    let result = GameCopy.context?.evaluateScript("GameText.text")?.call(withArguments: [source, GameLanguage.selected.rawValue])?.toString() ?? source
     if GameCopy.cache.count >= 2048 { GameCopy.cache.removeAll(keepingCapacity: true) }
-    GameCopy.cache[source] = result
+    GameCopy.cache[key] = result
     return result
 }
 
 func streetCaption(_ source: String) -> Text { Text(verbatim: streetText(source)) }
+func streetCopy(_ chinese: String, _ english: String) -> String { GameLanguage.selected == .english ? english : chinese }
 
 enum StreetInk {
-    static let paper = UIColor(red: 238/255, green: 237/255, blue: 222/255, alpha: 1)
-    static let slate = UIColor(red: 76/255, green: 91/255, blue: 93/255, alpha: 1)
-    static let base = Color(uiColor: paper)
-    static let plate = Color(red: 247/255, green: 246/255, blue: 236/255)
-    static let border = Color(red: 185/255, green: 193/255, blue: 176/255)
-    static let ink = Color(red: 38/255, green: 59/255, blue: 50/255)
-    static let muted = Color(red: 84/255, green: 99/255, blue: 89/255)
-    static let accent = Color(red: 47/255, green: 78/255, blue: 64/255)
-    static let ember = Color(red: 148/255, green: 73/255, blue: 47/255)
-    static let sage = Color(red: 70/255, green: 109/255, blue: 82/255)
-    static let hazard = Color(red: 143/255, green: 55/255, blue: 44/255)
+    static var paper: UIColor { WorldEdition.daylight ? UIColor(red: 238/255, green: 237/255, blue: 222/255, alpha: 1) : UIColor(red:0.072,green:0.11,blue:0.14,alpha:1) }
+    static var base: Color { Color(uiColor:paper) }
+    static var plate: Color { WorldEdition.daylight ? Color(red: 247/255, green: 246/255, blue: 236/255) : Color(red:0.113,green:0.16,blue:0.19) }
+    static var border: Color { WorldEdition.daylight ? Color(red: 185/255, green: 193/255, blue: 176/255) : Color(red:0.27,green:0.34,blue:0.36) }
+    static var ink: Color { WorldEdition.daylight ? Color(red: 38/255, green: 59/255, blue: 50/255) : Color(red:0.86,green:0.90,blue:0.88) }
+    static var muted: Color { WorldEdition.daylight ? Color(red: 84/255, green: 99/255, blue: 89/255) : Color(red:0.66,green:0.72,blue:0.73) }
+    static var accent: Color { WorldEdition.daylight ? Color(red: 47/255, green: 78/255, blue: 64/255) : Color(red:0.70,green:0.80,blue:0.74) }
+    static var ember: Color { WorldEdition.daylight ? Color(red: 148/255, green: 73/255, blue: 47/255) : Color(red:0.91,green:0.68,blue:0.45) }
+    static var sage: Color { WorldEdition.daylight ? Color(red: 70/255, green: 109/255, blue: 82/255) : Color(red:0.51,green:0.73,blue:0.63) }
+    static var hazard: Color { WorldEdition.daylight ? Color(red: 143/255, green: 55/255, blue: 44/255) : Color(red:0.96,green:0.58,blue:0.46) }
 }
 
 enum StreetArt {
@@ -58,14 +65,18 @@ enum StreetArt {
 
 func calligraphy(_ size: CGFloat) -> Font { .custom("SongtiSC-Black", fixedSize: size) }
 func tabular(_ size: CGFloat) -> Font { .system(size: size, weight: .semibold, design: .monospaced) }
-func nightWord(_ day: Int) -> String { ["", "一", "二", "三"][max(0, min(3, day))] }
+func nightWord(_ day: Int) -> String {
+    let opening = ["", "一", "二", "三"]
+    return opening.indices.contains(day) ? opening[day] : String(day)
+}
 
 struct Artwork: View {
     let name: String
     var focal: Alignment = .center
     var body: some View {
         GeometryReader { g in
-            if let image = StreetArt.image(name) {
+            let key = (name == "arrival" && !WorldEdition.daylight) ? "menu" : name
+            if let image = (WorldEdition.daylight ? StreetArt.image("day-"+key) : nil) ?? StreetArt.image(key) {
                 Image(uiImage: image)
                     .resizable().scaledToFill()
                     .frame(width: g.size.width, height: g.size.height, alignment: focal)
@@ -154,14 +165,40 @@ struct StreetRule: View {
     }
 }
 
+func nightProgressText(_ completed: Int, total: Int) -> String {
+    total > 0 && completed <= total ? "\(completed) / \(total)" : String(completed)
+}
+
 struct NightPips: View {
     let completed: Int
     let day: Int
     var night = false
+    var total = 3
     var body: some View {
+        if total == 3 {
+            classic
+        } else {
+            HStack(spacing: 6) {
+                Image(systemName: total == 0 ? "infinity" : "shield")
+                Text(nightProgressText(completed,total:total)).font(tabular(11))
+                if total > 0 && completed <= total {
+                    HStack(spacing: 3) {
+                        ForEach([3,7,11,15], id: \.self) { last in
+                            Capsule().fill(completed >= last ? StreetInk.sage : StreetInk.border)
+                                .frame(width: 8, height: 3)
+                        }
+                    }
+                }
+            }
+            .font(.system(size: 10, weight: .semibold)).foregroundStyle(StreetInk.accent)
+            .accessibilityLabel(streetCopy("守过 \(completed) 轮", "Sieges survived · \(completed)"))
+        }
+    }
+
+    private var classic: some View {
         HStack(spacing: 6) {
             ForEach(1...3, id: \.self) { index in
-                Image(systemName: index <= completed ? "checkmark" : "moon.fill")
+                Image(systemName: index <= completed ? "checkmark" : "shield.fill")
                     .font(.system(size: 9, weight: .bold))
                     .frame(width: 24, height: 18)
                     .foregroundStyle(index <= completed || index == day ? StreetInk.base : StreetInk.muted)
@@ -171,7 +208,7 @@ struct NightPips: View {
                     }
             }
         }
-        .accessibilityLabel(streetText("已守过 \(completed) 夜，共三夜"))
+        .accessibilityLabel(streetText("已守过 \(completed) 轮，共三轮"))
     }
 }
 

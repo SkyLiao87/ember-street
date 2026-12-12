@@ -10,7 +10,7 @@ const frame = document.querySelector("iframe");
 const entry = new URL("../index.html", location.href);
 
 // Each run supplies its own save and clock before the game loads.
-function installCase(playerPlace, foePlace, mode) {
+function installCase(playerPlace, foePlace, mode, savedRun) {
   const storage = new Map();
   window.cues = [];
   window.AudioContext = class extends OfflineAudioContext {
@@ -31,10 +31,27 @@ function installCase(playerPlace, foePlace, mode) {
         };
         return mixer;
       };
+      if (savedRun) { storage.set(key,savedRun); return savedRun; }
       const s = Street.fresh(), door = Street.byId.home.door;
       Object.assign(s, { started: true, phase: "night", nightBase: "home", place: playerPlace, waveIndex: 5 });
+      const roadDelivery=mode.startsWith("road-delivery");
+      const delivery=roadDelivery || mode === "gate-delivery";
+      if (delivery) Object.assign(s,{phase:"day",day:3,elapsed:Street.dayLength(s,3)-.8});
       Households.initialize(s);
       Object.assign(s.p, playerPlace === "home" ? {x: 2.24, y: 4.73} : {x: door, y: 3.74});
+      if (delivery) {
+        Transport.initialize(s);
+        const start=roadDelivery ? {x:11.75,y:7.05} : Street.gate("home");
+        Object.assign(s.p,start);
+        Object.assign(s.transport.sedan,start,{ready:true,driving:true,fuel:mode==="road-delivery-low" ? .06 : 2,condition:100,wood:1,damper:true});
+        s.part="vehicle";
+      }
+      if (mode === "guard-from-bench") Object.assign(s.p, {x: 2.76, y: 1.44});
+      if (mode === "collect-roadside") {
+        s.phase="day";
+        const shop=Transport.stopAt(s,"fuel:6:6:shop");
+        Object.assign(s.p,{x:shop.x,y:shop.y});
+      }
       const point = foePlace === "street" ? {x: door + .1, y: 3.69} : {x: 2.24, y: 4.8};
       const enemy = { id: 70, place: foePlace, ...point, hp: 4, max: 4, speed: 0, cd: 90 };
       if (mode === "fast") Object.assign(enemy, {fast: true, hp: 2, max: 2});
@@ -64,7 +81,8 @@ function installCase(playerPlace, foePlace, mode) {
       }
       s.enemies = [enemy];
       if (mode === "crowd") s.enemies.push({...enemy, id: 71, x: door - .1});
-      return JSON.stringify(s);
+      storage.set(key, JSON.stringify(s));
+      return storage.get(key);
     },
     setItem(key, value) { storage.set(key, value); },
   } });
@@ -86,9 +104,9 @@ function assert(ok, reason) { if (!ok) throw new Error(reason); }
 
 try {
   const html = await (await fetch(entry)).text();
-  async function setup(player, foe, mode = "basic") {
+  async function setup(player, foe, mode = "basic", savedRun) {
     const loaded = new Promise(resolve => { frame.onload = resolve; });
-    const boot = "(" + installCase + ")(..." + JSON.stringify([player, foe, mode]) + ")";
+    const boot = "(" + installCase + ")(..." + JSON.stringify([player, foe, mode, savedRun]).replaceAll("<","\\u003c") + ")";
     frame.srcdoc = html.replace("<head>", () => '<head><base href="' + entry.href + '"><script>' + boot + '<\/script>');
     await loaded;
     const w = frame.contentWindow, doc = frame.contentDocument;
@@ -100,6 +118,7 @@ try {
         resolve();
       }).observe(resume, {attributes: true, attributeFilter: ["hidden"]});
     });
+    const menuSummary=doc.getElementById("frontSave").innerText;
     resume.click();
     assert(doc.getElementById("front").hidden, "从主界面继续守夜");
     let clock = 0;
@@ -109,10 +128,30 @@ try {
       for (const type of ["keydown","keyup"]) w.dispatchEvent(new w.KeyboardEvent(type, {code: "Space"}));
     };
     advance(1);
-    return {w, button, advance, keyed};
+    return {w, button, advance, keyed, menuSummary};
+  }
+  {
+    const {w,advance}=await setup("street","home","collect-roadside"), doc=w.document;
+    const can='[data-obj="fuel:6:6:shop"]', truck='[data-obj="pickup"]';
+    const before=doc.querySelector(can).title, marker=doc.querySelector(truck), icon=marker.firstElementChild;
+    doc.querySelector(can).click();
+    marker.focus({preventScroll:true});
+    assert(doc.activeElement===marker,"路边车辆标牌可用键盘聚焦");
+    advance(110);
+    assert(doc.querySelector(can).title!==before,"取走汽油后油桶标牌更新");
+    assert(doc.querySelector(truck)===marker && marker.firstElementChild===icon && doc.activeElement===marker,
+      "另一块标牌更新时保留当前车辆标牌、点击目标和焦点");
   }
   for (const [player, foe] of [["home","street"], ["street","home"], ["street","street"]]) {
     const {w, button, advance, keyed} = await setup(player, foe);
+    if (player==="street" && w.matchMedia("(pointer:fine)").matches) {
+      const clinic=w.document.querySelector('[data-obj="door:clinic"]');
+      const base=w.document.querySelector('[data-obj="door:home"]');
+      const clinicName=clinic.querySelector(".marker-label").textContent;
+      assert(clinic.classList.contains("compact") && clinicName && clinic.ariaLabel===clinic.title && clinic.title.includes(clinicName),
+        "守夜时远处诊所保留图标和可读名称");
+      assert(!base.classList.contains("compact"),"守在门前时保留据点全名");
+    }
     const words = () => w.observed.visible.filter(f => f.targetId === 70).map(f => f.word).join();
     const side = player === foe ? "" : foe === "street" ? "门外 " : "门内 ";
     const gate = w.observed.gate;
@@ -137,6 +176,104 @@ try {
       button("sound"); advance(15); keyed(); advance(1);
       assert(w.cues.length === 6 && w.observed.visible.some(f => f.kind === "swing"), "静音后挥击仍有画面");
     }
+  }
+  {
+    const {w, advance} = await setup("home", "street", "guard-from-bench");
+    const send = (type, code, repeat=false) => w.dispatchEvent(new w.KeyboardEvent(type, {code, repeat}));
+    const dialog = w.document.getElementById("dialog");
+    const carried = w.document.querySelector(".stock-line span:last-child");
+    assert(carried.textContent === "Carried 0 / 3", "英文仓储标签与数量之间保留空格");
+    send("keydown","KeyM"); send("keydown","KeyM",true); send("keyup","KeyM");
+    assert(dialog.open && dialog.dataset.view === "city", "长按 M 只打开一次地图");
+    w.document.querySelector("#mapDepots [data-service]").click();
+    const name=w.document.getElementById("mapPinName");
+    name.value="West warehouse";
+    for (const control of ["larger","smaller","fit","route"]) {
+      w.document.querySelector('[data-map="'+control+'"]').click();
+      assert(w.document.getElementById("mapPinName").value===name.value && name.isConnected, "调整地图保留未提交的标记名");
+    }
+    send("keydown","KeyM"); send("keyup","KeyM");
+    assert(!dialog.open, "再次按 M 收起地图");
+    send("keydown","Space"); advance(1);
+    assert(!w.cues.includes("swing"), "从工作台起步时不会原地空挥");
+    advance(75);
+    assert(w.observed.count === 1, "按住空格从工作台走到门边并击退感染者");
+    send("keyup","Space");
+    const strikes = w.cues.filter(cue => cue === "swing").length;
+    advance(20);
+    assert(w.cues.filter(cue => cue === "swing").length === strikes, "松开空格停止守门挥击");
+  }
+  {
+    const {w, button, advance}=await setup("street","street","road-delivery"),doc=w.document;
+    const action=doc.getElementById("nightAction"), goal=()=>doc.querySelector(".objective").innerText;
+    button("nightAction");
+    assert(action.disabled && /Gate in about \d+ s/.test(action.innerText),"启程时即显示驾车到门口的剩余时间");
+    button("places");doc.querySelector('[data-pin="home"]').click();
+    assert(doc.querySelector('[data-map="return"]').disabled && !doc.querySelector('[data-map="go"]').disabled,"回家途中仍能改为只去门口");
+    doc.querySelector('[data-map="stop"]').click();
+    if (doc.getElementById("dialog").open) button("closeDialog");
+    assert(!action.disabled && doc.getElementById("routeHud").hidden,"停止导航后可以重新选择返程");
+    button("nightAction");
+    for (let i=0;i<60 && !doc.body.classList.contains("night");i++) advance(1);
+    assert(doc.body.classList.contains("night") && action.disabled && /Gate in about/.test(action.innerText) && goal().includes("unload at the gate"),"警报后车辆继续返程且任务仍指向卸货");
+    function saveAtMenu() {
+      button("pause"); doc.querySelector('[data-modal="menu"]').click();
+      return doc.getElementById("frontSave").innerText;
+    }
+    const roadSummary=saveAtMenu();
+    assert(roadSummary.includes("Sedan · Cargo 3/3") && roadSummary.includes("→ Old Apartments"),"在路上退出时显示车辆、货量和返程目的地");
+    button("frontContinue");
+    for (let i=0;i<40 && !action.innerText.includes("Unloading");i++) advance(1);
+    assert(action.disabled && action.innerText.includes("Unloading") && goal().includes("Hold Space"),"到门口才切换卸货和守门提示");
+    advance(30);
+    const gateSummary=saveAtMenu(), saved=w.localStorage.getItem("ember-street.single.v1");
+    assert(gateSummary.includes("Unloading finishes in 2 s") && gateSummary.includes("Then go inside"),"卸到半途时显示实际剩余秒数和卸完去向");
+    const resumed=await setup("street","street","road-delivery",saved);
+    assert(resumed.menuSummary===gateSummary,"重新载入后续玩摘要与退出时一致");
+    resumed.advance(100);
+    const inside=resumed.w.document;
+    assert(resumed.w.observed.place==="home" && !inside.getElementById("nightAction").disabled && !inside.querySelector(".objective").innerText.includes("unload"),"进屋后恢复守门操作");
+    resumed.button("pause");inside.querySelector('[data-modal="menu"]').click();
+    assert(!inside.getElementById("frontSave").innerText.includes("Cargo"),"送达后下次续玩不会仍显示运货");
+    const outside=await setup("street","street","road-delivery",saved);
+    outside.button("mainAction");outside.button("pause");outside.w.document.querySelector('[data-modal="menu"]').click();
+    assert(outside.w.document.getElementById("frontSave").innerText.includes("Then stay outside"),"主动下车卸货后摘要随实际去向更新");
+  }
+  {
+    const {w,button}=await setup("street","street","road-delivery-low");
+    button("nightAction");
+    assert(w.document.getElementById("nightAction").innerText==="Driving back to base","油量不足以开到家时不显示驾车到门时间");
+  }
+  {
+    const {w, button, advance} = await setup("street","street","gate-delivery");
+    const swings=()=>w.cues.filter(cue=>cue==="swing").length;
+    button("nightAction");
+    w.dispatchEvent(new w.KeyboardEvent("keydown",{code:"Space"}));
+    advance(45);
+    assert(w.observed.place==="street" && swings()===0,"警报跨过车内卸货时不提前挥击");
+    advance(80);
+    assert(w.observed.place==="home" && swings()>=2,"卸完进门后延续实际按住的空格");
+    w.dispatchEvent(new w.KeyboardEvent("keyup",{code:"Space"}));
+    const count=swings(); advance(28);
+    assert(swings()===count,"跨门后的空格松开即停");
+  }
+  {
+    const {w, button, advance} = await setup("street", "street");
+    const control = w.document.getElementById("mainAction");
+    // Synthetic PointerEvents have no hardware pointer for the browser to capture.
+    control.setPointerCapture = () => {};
+    const touch = type => control.dispatchEvent(new w.PointerEvent(type, {pointerId:1, pointerType:"touch", isPrimary:true, button:0}));
+    const swings = () => w.cues.filter(cue => cue === "swing").length;
+    touch("pointerdown"); advance(28);
+    assert(swings() === 3 && w.observed.count === 1, "按下立即出手，按住按武器节奏挥击");
+    touch("pointerup");
+    control.dispatchEvent(new w.MouseEvent("click", {detail:1}));
+    advance(20);
+    assert(swings() === 3, "松开与随后的 click 不会再出手");
+    touch("pointerdown"); touch("pointercancel"); advance(20);
+    assert(swings() === 4, "触摸取消后停手");
+    touch("pointerdown"); button("pause"); button("closeDialog"); advance(20);
+    assert(swings() === 5, "暂停再继续不会继承按住状态");
   }
   {
     const {w, advance, keyed} = await setup("street", "street", "fast");
@@ -175,17 +312,23 @@ try {
     button("bowAction"); keyed(); advance(1);
     assert(w.observed.hp === 24 && w.cues.join(" ") === "bowRelease swing hit",
       "同一重躯先吃到弩箭伤害，再吃到近战伤害，近战立即出声");
+    const hits = () => w.observed.visible.filter(f => f.kind === "hit" && f.targetId === 70 && f.time <= f.life);
+    assert(hits().map(f => f.source).join() === "player", "箭到之前先显示近战命中");
     button("pause"); advance(8);
     assert(w.cues.join(" ") === "bowRelease swing hit", "暂停时冻结飞行和蓄力");
     button("closeDialog"); advance(2);
     assert(w.cues.join(" ") === "bowRelease swing hit warning boltHit",
       "恢复后临砸提示优先，同目标的弩箭命中声仍在箭到时响一次");
+    assert(hits().map(f => f.source).join() === "bow,player", "箭到时两种命中仍可见");
   }
   {
     const {w, button, advance, keyed} = await setup("street", "street", "bow");
     button("bowAction"); keyed(); advance(3);
     assert(w.observed.count === 1 && w.cues.join(" ") === "bowRelease swing finish boltHit",
       "近战先击倒目标时，弩箭命中声照常播出");
+    assert(w.observed.visible.some(f => f.kind === "hit" && f.source === "bow" && f.time <= f.life) &&
+      w.observed.visible.filter(f => f.kind === "defeat" && f.body).length === 1,
+      "箭到时保留命中提示与同一个倒地轮廓");
     advance(12);
     assert(w.cues.join(" ") === "bowRelease swing finish boltHit fall" && w.observed.count === 1,
       "近战击倒只结算一次，落地声也只播一次");
@@ -240,7 +383,7 @@ try {
     assert(w.observed.hp === (finished ? 0 : lamp ? 2 : 3) && w.observed.count === Number(finished), "支援伤害或末击只结算一次");
     assert(w.cues[0] === (lamp ? "lamp" : finished ? "finish" : "lan"), "支援声与实际触发来源一致");
   }
-  result.textContent = "PASS · 同侧与隔门、连续挥击与静音、同目标弩箭与近战、扎堆撞门、支援、蓄力与落砸、轻重倒地与暂停";
+  result.textContent = "PASS · 路边取油、地图快捷键、满载返程与卸货续玩、守门挥击、触屏松手、隔门命中、连续挥击与静音、弩箭与近战、扎堆撞门、支援、重躯蓄力与落砸、暂停";
 } catch (error) {
   result.textContent = "FAIL · " + error.message;
   throw error;

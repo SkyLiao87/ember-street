@@ -6,12 +6,36 @@ final class StreetScene: SKScene, UIGestureRecognizerDelegate {
     var cityArt: ((String) -> CityArt?)?
     var useMark: ((String) -> Void)?
     var walk: ((WorldPoint) -> Void)?
+    var aimLamp: ((WorldPoint) -> Void)?
     var hold: ((WorldPoint) -> Void)?
     var reducedMotion = false
 
     private let field = SKNode()
+    private let facilities = SKNode()
+    private struct FacilityDisplay: Equatable {
+        let place: String
+        let sites: [RebuiltLandmark]
+        let dressings: Int
+        let porches: [WorldPoint]
+        let bench: GateTrestles?
+        let nightPower: String
+    }
+    private var facilityDisplay: FacilityDisplay?
+    private var pumpWheel: SKNode?
     private let map = SKSpriteNode()
-    private let glow = SKSpriteNode()
+    private let hallShade = SKSpriteNode()
+    private let roomProps = SKNode()
+    private var roomPropsKey = ""
+    private var lastPools: [HallLight]?
+    private var lastShadeRect = CGRect.null
+    private lazy var beamImage = Bundle.main.url(forResource:"hand-beam",withExtension:"png").flatMap { UIImage(contentsOfFile:$0.path) }
+    private lazy var hallRenderer: UIGraphicsImageRenderer = {
+        let format=UIGraphicsImageRendererFormat()
+        format.scale=1; format.opaque=true
+        return UIGraphicsImageRenderer(size:CGSize(width:600,height:336),format:format)
+    }()
+    private lazy var reliefGlow = lanternTexture()
+    private var bulbs: [SKShapeNode] = []
     private let hero = SKSpriteNode()
     private var vehicles: [String:(sprite: SKSpriteNode, layer: CityLayer)] = [:]
     private let shadows = SKNode()
@@ -20,12 +44,15 @@ final class StreetScene: SKScene, UIGestureRecognizerDelegate {
     private let aim = SKShapeNode()
     private let route = SKShapeNode(circleOfRadius: 5.5)
     private let guideHalo = SKShapeNode()
+    private let chalk = ["cut","outer","drain"].map { (lane:$0,node:SKShapeNode()) }
     private let guideStroke = SKShapeNode()
     private var actors: [SKSpriteNode] = []
     private var points: [(MapMark, CGPoint, SKNode)] = []
     private var markerKey = ""
     private var lastFrame: WorldFrame?
     private var textures: [String: SKTexture] = [:]
+    private let roomTextures = NSCache<NSString, SKTexture>()
+    private var icons: [String: SKTexture] = [:]
     private struct CityLayer {
         let texture: SKTexture
         let frame: CGRect
@@ -45,6 +72,7 @@ final class StreetScene: SKScene, UIGestureRecognizerDelegate {
     private var locationPress: UILongPressGestureRecognizer?
     private weak var activeTouch: UITouch?
     private var touchOrigin: CGPoint?
+    private var dragged = false
     private let cream = UIColor(red: 0.98, green: 0.90, blue: 0.74, alpha: 1)
     private let copper = UIColor(red: 1, green: 0.65, blue: 0.36, alpha: 1)
 
@@ -68,33 +96,44 @@ final class StreetScene: SKScene, UIGestureRecognizerDelegate {
         map.anchorPoint = CGPoint(x: 466.0 / 1500, y: 1 - 245.0 / 840)
         map.size = CGSize(width: 1500, height: 840)
         map.zPosition = -9000
+        hallShade.anchorPoint = .zero
+        hallShade.zPosition=9500
+        hallShade.blendMode = .multiply
+        hallShade.isHidden=true
+        field.addChild(hallShade)
+        roomProps.zPosition = -8999
+        field.addChild(roomProps)
         cityTextures.countLimit = 30
-        field.addChild(glow)
-        glow.texture = lanternTexture()
-        glow.blendMode = .add
-        glow.zPosition = -7500
+        roomTextures.countLimit = 3
         field.addChild(shadows)
+        for (lane,node) in chalk {
+            node.zPosition = -6999
+            node.lineWidth = 2.3
+            node.lineJoin = .round
+            node.strokeColor = lane=="cut" ? copper : UIColor(cgColor:cityColor(lane=="drain" ? "#87958c" : "#8ab4a7"))
+            field.addChild(node)
+        }
         shadows.zPosition = -7000
         field.addChild(aim)
-        aim.zPosition = -6500
+        aim.zPosition = 9603
         field.addChild(route)
         route.fillColor = copper.withAlphaComponent(0.28)
         route.strokeColor = cream
         route.lineWidth = 1.8
-        route.zPosition = -6000
+        route.zPosition = 9602
         field.addChild(guideHalo)
-        guideHalo.zPosition = -6160
+        guideHalo.zPosition = 9600
         guideHalo.strokeColor = cream
         guideHalo.lineWidth = 7
         guideHalo.lineCap = .round
         guideHalo.lineJoin = .round
         field.addChild(guideStroke)
-        guideStroke.zPosition = -6150
-        guideStroke.strokeColor = UIColor(red:0.20,green:0.41,blue:0.31,alpha:1)
+        guideStroke.zPosition = 9601
         guideStroke.lineWidth = 4
         guideStroke.lineCap = .round
         guideStroke.lineJoin = .round
         field.addChild(hero)
+        field.addChild(facilities)
         field.addChild(markers)
         markers.zPosition = 10000
         field.addChild(effects)
@@ -102,14 +141,27 @@ final class StreetScene: SKScene, UIGestureRecognizerDelegate {
         backgroundColor = StreetInk.paper
     }
 
+    private func bundledTexture(_ name: String) -> SKTexture? {
+        guard let url = Bundle.main.url(forResource:name,withExtension:"png"),
+              let image = UIImage(contentsOfFile:url.path)?.cgImage else { return nil }
+        return SKTexture(cgImage:image)
+    }
+
+    private func roomTexture(_ name: String) -> SKTexture? {
+        if let texture = roomTextures.object(forKey:name as NSString) { return texture }
+        guard let texture = bundledTexture(name) else { return nil }
+        roomTextures.setObject(texture,forKey:name as NSString)
+        return texture
+    }
+
     func warmup(_ finished: @escaping () -> Void) {
-        let maps = ["home", "clinic", "garage", "annex-man", "annex-lan", "annex-du", "annex-qiao"]
         let actors = ["you", "npc", "porter", "foe", "heavy"]
-        let names = maps.map { "map-"+$0 } +
-            actors.flatMap { kind in (0..<3).map { "actor-\(kind)-\($0)" } } +
+        let names = actors.flatMap { kind in (0..<3).map { "actor-\(kind)-\($0)" } } +
             ["actor-sleep-0", "actor-windup-0", "actor-cart-0"]
-        for name in names { textures[name] = SKTexture(imageNamed: name) }
-        SKTexture.preload(Array(textures.values), withCompletionHandler: finished)
+        for name in names { textures[name] = bundledTexture(name) }
+        var preload = Array(textures.values)
+        if let home = roomTexture("map-home") { preload.append(home) }
+        SKTexture.preload(preload, withCompletionHandler: finished)
     }
 
     override func update(_ currentTime: TimeInterval) {
@@ -118,11 +170,7 @@ final class StreetScene: SKScene, UIGestureRecognizerDelegate {
         sinceFrame += dt
         if let value = advance?(dt) {
             sinceFrame = 0
-            let changed = value.place != lastFrame?.place || value.citySeed != lastFrame?.citySeed
-            lastFrame = value
-            if changed {
-                setupMap(value)
-            }
+            present(value)
         }
         guard let frame = lastFrame else { return }
         drawnTime += dt
@@ -133,21 +181,31 @@ final class StreetScene: SKScene, UIGestureRecognizerDelegate {
         }
     }
 
+    func present(_ value: WorldFrame) {
+        let changed=value.place != lastFrame?.place || value.citySeed != lastFrame?.citySeed || value.daylight != lastFrame?.daylight
+        if changed { setupMap(value) }
+        lastFrame=value
+    }
+
     private func setupMap(_ value: WorldFrame) {
         map.isHidden = value.outdoor
-        if let room = value.roomArt {
-            map.texture = SKTexture(imageNamed:"map-room-"+room)
+        if value.outdoor {
+            map.texture = nil
         } else {
-            map.texture = textures["map-"+(value.template ?? value.place)]
+            let name = value.roomArt.map { "map-room-"+$0 } ?? "map-"+(value.template ?? value.place)
+            let dayName = "map-day-" + name.dropFirst(4)
+            map.texture = (value.daylight ? roomTexture(dayName) : nil) ?? roomTexture(name)
         }
         for layers in cityNodes.values { layers.forEach { $0.sprite.removeFromParent() } }
         cityNodes.removeAll(keepingCapacity:true)
         cameraOrigin = .zero
+        roomPropsKey = ""
+        roomProps.removeAllChildren()
         markerKey = ""
     }
 
     private func makeLayers(_ parcel: CityParcel, seed: UInt32) -> [CityLayer] {
-        let key = "\(seed)/\(parcel.id)" as NSString
+        let key = "\(seed)/\(parcel.id)/\(lastFrame?.daylight == true)" as NSString
         if let saved = cityTextures.object(forKey:key) { return saved.layers }
         guard let art = cityArt?(parcel.id) else { return [] }
         var layers = [raster(art.terrain,depth:-9000,building:false)]
@@ -197,7 +255,8 @@ final class StreetScene: SKScene, UIGestureRecognizerDelegate {
         let scale=field.xScale
         let viewport = CGRect(x:-field.position.x/scale,y:-field.position.y/scale,
                               width:size.width/scale,height:size.height/scale).insetBy(dx:-90,dy:-90)
-        let player=project(value.player.x,value.player.y,false)
+        func nearby(_ actor: WorldActor) -> Bool { hypot(actor.x-value.player.x,actor.y-value.player.y)<=5 }
+        let subjects=[project(value.player.x,value.player.y,false)]+value.foes.filter(nearby).map { project($0.x,$0.y,false) }
         var visible=Set<String>()
         for parcel in value.parcels {
             let origin=project(parcel.x,parcel.y,false)
@@ -215,10 +274,11 @@ final class StreetScene: SKScene, UIGestureRecognizerDelegate {
                 }
             }
             for layer in cityNodes[parcel.id] ?? [] {
-                layer.sprite.color=StreetInk.slate
-                layer.sprite.colorBlendFactor=value.night ? 0.42 : 0
-                let peek=CGPoint(x:player.x,y:player.y+18)
-                let covering=layer.building && layer.sprite.zPosition>1000-player.y && layer.sprite.frame.insetBy(dx:7,dy:3).contains(peek)
+                layer.sprite.color=UIColor(cgColor:cityColor("#293d4b"))
+                layer.sprite.colorBlendFactor=value.daylight && value.night ? 0.42 : 0
+                let covering=layer.building && subjects.contains { point in
+                    layer.sprite.zPosition>1000-point.y && layer.sprite.frame.insetBy(dx:7,dy:3).contains(CGPoint(x:point.x,y:point.y+18))
+                }
                 layer.sprite.alpha=covering ? 0.56 : 1
             }
         }
@@ -236,21 +296,19 @@ final class StreetScene: SKScene, UIGestureRecognizerDelegate {
     private func drawFrame(_ frame: WorldFrame) {
         let inside = !frame.outdoor
         let player = project(frame.player.x, frame.player.y, inside)
-        let night = frame.night
-        map.color = StreetInk.slate
-        map.colorBlendFactor = night ? 0.38 : 0
-        backgroundColor = inside ? (night ? StreetInk.slate : StreetInk.paper) : UIColor(cgColor:cityColor(night ? "#818f84" : "#cdd3ba"))
-        glow.alpha = night && frame.atBase ? (frame.lamp ? 0.64 : 0.30) : 0
-        let glowSize = frame.lamp ? 290.0 : 196.0
-        glow.size = CGSize(width: glowSize, height: glowSize * 0.72)
-        glow.position = inside ? project(2.24, 4.65, true) : project(frame.door.x,frame.door.y,false)
-        glow.position.y += 23
+        map.color=UIColor(cgColor:cityColor("#293d4b"))
+        map.colorBlendFactor=frame.daylight && frame.night ? 0.38 : 0
+        let paper=inside ? (frame.night ? "#65776c" : "#eeedde") : (frame.night ? "#818f84" : "#cdd3ba")
+        backgroundColor = inside && frame.hallPools != nil ? .black :
+            UIColor(cgColor:cityColor(frame.daylight ? paper : inside ? "#4a555e" : "#a0aba4"))
+        drawLighting(frame)
+        drawFacilities(frame)
 
         showActor(hero, kind: "you", position: player, walking: frame.moving, dir: frame.dir, inside: inside)
-        hero.isHidden = frame.vehicles.contains(where:\.driving)
+        hero.isHidden = frame.vehicles.contains { $0.driving && $0.id != "rebuild-truck" }
         for entry in vehicles.values { entry.sprite.isHidden=true }
         for car in frame.vehicles where hypot(car.x-frame.player.x,car.y-frame.player.y)<28 {
-            if vehicles[car.id]==nil, let faces=cityArt?(car.id)?.scenery.first?.faces {
+            if vehicles[car.id]==nil, let faces=cityArt?(car.type ?? car.id)?.scenery.first?.faces {
                 let layer=raster(faces,depth:0,building:false)
                 let sprite=SKSpriteNode(texture:layer.texture,size:layer.frame.size)
                 sprite.anchorPoint = .zero
@@ -263,8 +321,6 @@ final class StreetScene: SKScene, UIGestureRecognizerDelegate {
                 sprite.xScale=Double(car.dir)
                 sprite.position=CGPoint(x:p.x+layer.frame.minX*Double(car.dir),y:p.y+layer.frame.minY)
                 sprite.zPosition=1000-p.y
-                sprite.color=StreetInk.slate
-                sprite.colorBlendFactor=night ? 0.29 : 0
             }
         }
         let roster = frame.people.map { ($0, $0.mode == "pursuing" ? "porter" : "npc") } +
@@ -285,10 +341,32 @@ final class StreetScene: SKScene, UIGestureRecognizerDelegate {
             let motion = kind == "foe" || kind == "heavy" || kind == "porter" || (kind == "npc" && actor.mode != "home")
             showActor(actors[i], kind: kind, position: whereAt, walking: motion,
                       dir: (whereAt.x > player.x ? -1 : 1), inside: inside)
+            let sprite=actors[i]
+            if actor.relayOwner != nil, sprite.childNode(withName:"relay") == nil {
+                let tag=SKShapeNode(rectOf:CGSize(width:8,height:8))
+                tag.name="relay"; tag.position.y=sprite.size.height*0.84+5; tag.zRotation = .pi/4
+                tag.fillColor=UIColor(red:0.96,green:0.81,blue:0.51,alpha:1)
+                tag.strokeColor = .darkGray; tag.lineWidth=1.5
+                sprite.addChild(tag)
+            } else if actor.relayOwner == nil { sprite.childNode(withName:"relay")?.removeFromParent() }
+            if actor.followingTin == true || actor.returningTin == true {
+                let tag=sprite.childNode(withName:"hearing") as? SKLabelNode ?? SKLabelNode(fontNamed:"AvenirNext-DemiBold")
+                if tag.parent == nil { tag.name="hearing"; sprite.addChild(tag) }
+                tag.text=streetText(actor.returningTin == true ? "折返" : "循声"); tag.fontSize=max(12,11/field.xScale)
+                tag.fontColor=frame.daylight ? UIColor(cgColor:cityColor("#365b43")) : cream
+                tag.position.y=44; tag.xScale=sprite.xScale; tag.zPosition=9502-sprite.zPosition
+            } else { sprite.childNode(withName:"hearing")?.removeFromParent() }
         }
         for actor in actors.dropFirst(roster.count) { actor.isHidden = true }
 
         route.isHidden = frame.target == nil
+        for (lane,node) in chalk {
+            let path=CGMutablePath()
+            for arrow in frame.linenChalk ?? [] where arrow.lane==lane {
+                path.addLines(between:arrow.points.map { project($0.x,$0.y,false) })
+            }
+            node.path=path
+        }
         if let p = frame.target { route.position = project(p.x, p.y, inside) }
         guideHalo.isHidden = frame.route.count < 2
         guideStroke.isHidden = guideHalo.isHidden
@@ -296,6 +374,7 @@ final class StreetScene: SKScene, UIGestureRecognizerDelegate {
             let path=CGMutablePath()
             path.addLines(between:frame.route.map { project($0.x,$0.y,inside) })
             guideHalo.path=path
+            guideStroke.strokeColor = frame.guideLane=="cut" ? UIColor(cgColor:cityColor("#a26539")) : UIColor(cgColor:cityColor("#34694f"))
             guideStroke.path=path.copy(dashingWithPhase:0,lengths:[12,9])
         }
         aim.isHidden = !frame.aiming
@@ -307,6 +386,118 @@ final class StreetScene: SKScene, UIGestureRecognizerDelegate {
         }
         drawMarkers(frame, player: player)
         drawEffects(frame, player: player)
+    }
+
+    private func drawFacilities(_ frame: WorldFrame) {
+        let display = FacilityDisplay(place:frame.place,sites:frame.landmarks ?? [],dressings:min(6,frame.clinicStock ?? 0),porches:frame.litPorches ?? [],
+                                      bench:frame.shiftBench,nightPower:frame.nightPower ?? "")
+        if display != facilityDisplay {
+            facilityDisplay = display
+            pumpWheel = nil
+            facilities.removeAllChildren()
+            if frame.outdoor {
+                if let bench=display.bench {
+                    let node=SKNode()
+                    node.position=project(bench.x,bench.y,false)
+                    node.zPosition=1000-node.position.y
+                    facilities.addChild(node)
+                    for x:CGFloat in [-10,8] { block(node,x:x,y:0,width:4,height:9,color:"#99896b") }
+                    block(node,x:0,y:9,width:30,height:3,color:"#d4c09b")
+                    for i in 0..<bench.made { block(node,x:2,y:CGFloat(i*2)-4,width:22,height:2,color:"#b59b77") }
+                }
+                for porch in display.porches {
+                    let step = project(porch.x,porch.y,false)
+                    let light = SKSpriteNode(texture:reliefGlow,size:CGSize(width:99,height:46))
+                    light.position = step
+                    light.blendMode = .add
+                    light.zPosition = 1000-step.y+70
+                    facilities.addChild(light)
+
+                    let bulb = SKShapeNode(rectOf:CGSize(width:6,height:8),cornerRadius:2)
+                    bulb.fillColor = cream
+                    bulb.strokeColor = UIColor(cgColor:cityColor("#736e58"))
+                    bulb.glowWidth = 3
+                    bulb.position = project(porch.x-0.28,porch.y-0.405,false)
+                    bulb.position.y += 39
+                    bulb.zPosition = light.zPosition+1
+                    facilities.addChild(bulb)
+                }
+                for site in display.sites where site.visible != false {
+                    let node = SKNode()
+                    node.position = project(site.x-0.44,site.y-0.28,false)
+                    node.zPosition = 1000-node.position.y
+                    facilities.addChild(node)
+                    switch site.id {
+                    case "water":
+                        block(node,x:0,y:0,width:40,height:17,color:"#789593")
+                        let wheel = SKShapeNode(circleOfRadius:10)
+                        wheel.strokeColor = UIColor(cgColor:cityColor("#465d58"))
+                        wheel.fillColor = StreetInk.paper
+                        wheel.lineWidth = 2
+                        wheel.position = CGPoint(x:6,y:21)
+                        for k in 0..<3 {
+                            let spoke = SKSpriteNode(color:wheel.strokeColor,size:CGSize(width:17,height:1.6))
+                            spoke.zRotation = Double(k) * .pi / 3
+                            wheel.addChild(spoke)
+                        }
+                        node.addChild(wheel)
+                        if site.online { pumpWheel = wheel }
+                    case "freight":
+                        block(node,x:0,y:0,width:41,height:5,color:"#8e8063")
+                        if site.online {
+                            block(node,x:-6,y:7,width:18,height:13,color:"#b28b60")
+                            block(node,x:13,y:4,width:15,height:11,color:"#c4a47b")
+                        }
+                    case "power":
+                        block(node,x:0,y:0,width:25,height:28,color:"#82958a")
+                        let bulb = SKShapeNode(circleOfRadius:3)
+                        bulb.fillColor = site.online ? copper : UIColor(cgColor:cityColor("#66736b"))
+                        bulb.strokeColor = .clear
+                        bulb.position = CGPoint(x:-3,y:20)
+                        node.addChild(bulb)
+                    default: break
+                    }
+                    if site.online && (site.id == "power" || display.nightPower == "street") {
+                        let pool = SKSpriteNode(texture:reliefGlow,size:CGSize(width:102,height:64))
+                        pool.position.y = 5
+                        pool.zPosition = -1
+                        pool.blendMode = .add
+                        node.addChild(pool)
+                    }
+                }
+            } else if frame.place == "clinic", !display.sites.isEmpty {
+                let shelf = SKNode()
+                shelf.position = project(5.1,2.1,true)
+                shelf.zPosition = 1000-shelf.position.y
+                block(shelf,x:0,y:0,width:58,height:8,color:"#9e9276")
+                for i in 0..<max(0,display.dressings) {
+                    block(shelf,x:CGFloat(i % 3)*11-13,y:CGFloat(i/3)*8+7,width:11,height:7,color:"#dfdfcb")
+                }
+                facilities.addChild(shelf)
+            }
+        }
+        pumpWheel?.zRotation = reducedMotion ? 0 : drawnTime * 1.8
+    }
+
+    private func block(_ node: SKNode, x: CGFloat, y: CGFloat, width w: CGFloat, height h: CGFloat, color: String) {
+        let ink = UIColor(cgColor:cityColor("#4d6057"))
+        let face = UIColor(cgColor:cityColor(color))
+        func polygon(_ points: [CGPoint], fill: UIColor) {
+            let path = CGMutablePath()
+            path.addLines(between:points)
+            path.closeSubpath()
+            let part = SKShapeNode(path:path)
+            part.lineWidth = 1.3
+            part.strokeColor = ink
+            part.fillColor = fill
+            part.position = CGPoint(x:x,y:y)
+            node.addChild(part)
+        }
+        let a = CGPoint(x:-w/2,y:w*0.14), b = CGPoint.zero, c = CGPoint(x:w/2,y:w*0.16)
+        func top(_ p: CGPoint) -> CGPoint { CGPoint(x:p.x,y:p.y+h) }
+        polygon([a,b,top(b),top(a)],fill:face)
+        polygon([b,c,top(c),top(b)],fill:UIColor(cgColor:cityColor("#89978a")))
+        polygon([top(a),top(b),top(c),CGPoint(x:0,y:h+w*0.30)],fill:UIColor(cgColor:cityColor("#d3d5bc")))
     }
 
     private func showActor(_ sprite: SKSpriteNode, kind: String, position: CGPoint, walking: Bool, dir: Int, inside: Bool) {
@@ -335,6 +526,10 @@ final class StreetScene: SKScene, UIGestureRecognizerDelegate {
                 return (mark, foot, node)
             }
         }
+        let enemyClearance: [CGRect]=frame.outdoor ? frame.foes.filter { hypot($0.x-frame.player.x,$0.y-frame.player.y)<=5 }.map {
+            let p=project($0.x,$0.y,false)
+            return CGRect(x:p.x-30,y:p.y-5,width:60,height:60)
+        } : []
         for (mark, foot, node) in points {
             let distance = hypot(foot.x-player.x, foot.y-player.y)
             let near = distance < (frame.outdoor ? 218 : 142)
@@ -342,6 +537,14 @@ final class StreetScene: SKScene, UIGestureRecognizerDelegate {
             node.isHidden = frame.outdoor && distance>425
             node.alpha = frame.night && mark.type == "loot" ? 0.4 : (near || important ? 1 : 0.73)
             node.childNode(withName: "label")?.isHidden = !(near || mark.type == "event")
+            node.position=foot
+            if !node.isHidden && !enemyClearance.isEmpty {
+                let chipY=node.childNode(withName:"chip")?.position.y ?? 32
+                let labels=CGRect(x:foot.x-(near ? 66 : 18),y:foot.y+chipY-16,width:near ? 132 : 36,height:near ? 65 : 32)
+                for area in enemyClearance where labels.intersects(area) {
+                    node.position.y=max(node.position.y,foot.y+area.maxY-labels.minY+5)
+                }
+            }
         }
     }
 
@@ -370,10 +573,10 @@ final class StreetScene: SKScene, UIGestureRecognizerDelegate {
         chip.fillColor = StreetInk.paper
         chip.lineWidth = 1.5
         node.addChild(chip)
-        if let image = UIImage(systemName: mark.symbol, withConfiguration: UIImage.SymbolConfiguration(pointSize: 22, weight: .semibold)) {
-            let sprite = SKSpriteNode(texture: SKTexture(image: image.withTintColor(color, renderingMode: .alwaysOriginal)))
-            let width = 20.0
-            sprite.size = CGSize(width: width, height: width * image.size.height / image.size.width)
+        if let texture = markerIcon(mark.symbol, highlighted:highlight, color:color) {
+            let sprite = SKSpriteNode(texture:texture)
+            sprite.size = CGSize(width:20,height:20 * texture.size().height / texture.size().width)
+            sprite.zPosition = 1
             chip.addChild(sprite)
         }
         let text = ["vehicle","depot"].contains(mark.type) ? mark.title :
@@ -382,6 +585,23 @@ final class StreetScene: SKScene, UIGestureRecognizerDelegate {
         label.name = "label"
         node.addChild(label)
         return node
+    }
+
+    private func markerIcon(_ symbol: String, highlighted: Bool, color: UIColor) -> SKTexture? {
+        let key = symbol + (highlighted ? "-amber" : "-pale")
+        if let texture = icons[key] { return texture }
+        guard let glyph = UIImage(systemName:symbol,withConfiguration:UIImage.SymbolConfiguration(pointSize:22,weight:.semibold)) else { return nil }
+        let bounds = CGRect(origin:.zero,size:glyph.size)
+        let bitmap = UIGraphicsImageRenderer(size:glyph.size).image { context in
+            glyph.draw(in:bounds)
+            context.cgContext.setBlendMode(.sourceIn)
+            color.setFill()
+            context.cgContext.fill(bounds)
+        }
+        guard let image = bitmap.cgImage else { return nil }
+        let texture = SKTexture(cgImage:image)
+        icons[key] = texture
+        return texture
     }
 
     private func drawEffects(_ frame: WorldFrame, player: CGPoint) {
@@ -393,7 +613,7 @@ final class StreetScene: SKScene, UIGestureRecognizerDelegate {
             ring.lineWidth = threat.heavy ? 6 : 3.5
             ring.strokeColor = UIColor(red: 1, green: 0.34, blue: 0.24, alpha: 1)
             ring.fillColor = UIColor(red: 0.52, green: 0.10, blue: 0.08, alpha: threat.heavy ? 0.46 : 0.23)
-            shadows.addChild(ring)
+            effects.addChild(ring)
         }
         for e in frame.effects {
             let position = project(e.x, e.y, inside)
@@ -510,12 +730,18 @@ final class StreetScene: SKScene, UIGestureRecognizerDelegate {
         guard activeTouch == nil, let touch=touches.first else { return }
         activeTouch=touch
         touchOrigin=touch.location(in:self)
+        dragged=false
     }
 
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
         guard let touch=activeTouch, touches.contains(touch), let origin=touchOrigin else { return }
         let p=touch.location(in:self)
-        if hypot(p.x-origin.x,p.y-origin.y)>10 { touchOrigin=nil }
+        let delta=CGPoint(x:p.x-origin.x,y:p.y-origin.y)
+        guard hypot(delta.x,delta.y)>10 else { return }
+        dragged=true
+        if let frame=lastFrame, frame.outdoor && !frame.daylight && !frame.aiming {
+            aimLamp?(unproject(delta,false))
+        }
     }
 
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
@@ -528,13 +754,13 @@ final class StreetScene: SKScene, UIGestureRecognizerDelegate {
         guard let touch=activeTouch, touches.contains(touch) else { return }
         activeTouch=nil
         defer { touchOrigin=nil }
-        guard let origin=touchOrigin, let frame=lastFrame else { return }
+        guard !dragged, let origin=touchOrigin, let frame=lastFrame else { return }
         let end=touch.location(in:self)
         guard hypot(end.x-origin.x,end.y-origin.y)<=10 else { return }
         let location = touch.location(in: field)
         if !frame.aiming, let match = points.compactMap({ mark, foot, node -> (MapMark, CGFloat)? in
             guard !node.isHidden else { return nil }
-            let tip = CGPoint(x:foot.x,y:foot.y+(node.childNode(withName:"chip")?.position.y ?? 32))
+            let tip = CGPoint(x:node.position.x,y:node.position.y+(node.childNode(withName:"chip")?.position.y ?? 32))
             let gap = hypot(location.x-tip.x,location.y-tip.y)
             let distance = mark.lift == nil ? min(gap,hypot(location.x-foot.x,location.y-foot.y)) : gap
             return distance * field.xScale <= 24 ? (mark,distance) : nil
@@ -543,6 +769,108 @@ final class StreetScene: SKScene, UIGestureRecognizerDelegate {
             return
         }
         walk?(unproject(location, !frame.outdoor))
+    }
+
+    private func drawRoomProps(_ frame: WorldFrame) {
+        let visible=frame.marks.filter { $0.propTexture != nil }
+        let key=visible.map { $0.id+($0.propTexture ?? "") }.joined(separator:"/") + String(frame.daylight && frame.night)
+        if roomPropsKey != key {
+            roomPropsKey=key
+            roomProps.removeAllChildren()
+            for item in visible {
+                guard let name=item.propTexture else { continue }
+                let storage=item.storageArt != nil
+                let size=storage ? CGSize(width:288,height:180) : CGSize(width:96,height:96)
+                let node=SKSpriteNode(texture:roomTexture(name),size:size)
+                node.color=map.color
+                node.colorBlendFactor=map.colorBlendFactor
+                node.anchorPoint=storage ? CGPoint(x:64.0/288,y:32.0/180) : CGPoint(x:0.5,y:1.0/3)
+                node.position=project(item.x,item.y,true)
+                roomProps.addChild(node)
+            }
+        }
+    }
+
+    private func drawHall(_ pools: [HallLight], inside: Bool, rect: CGRect) {
+        guard pools != lastPools || rect != lastShadeRect else { return }
+        lastPools=pools
+        lastShadeRect=rect
+        hallShade.size=rect.size
+        hallShade.position=rect.origin
+        let image=hallRenderer.image { render in
+            let g=render.cgContext
+            g.scaleBy(x:hallRenderer.format.bounds.width/rect.width,y:hallRenderer.format.bounds.height/rect.height)
+            g.setFillColor(cityColor(inside ? "#060b11" : "#263640"))
+            g.fill(CGRect(origin:.zero,size:rect.size))
+            g.translateBy(x:-rect.minX,y:rect.maxY-(inside ? 18 : 12))
+            let projection=inside ? CGAffineTransform(a:69,b:24,c:-55,d:35,tx:0,ty:0) :
+                CGAffineTransform(a:51,b:17,c:-38,d:25,tx:0,ty:0)
+            g.concatenate(projection)
+            g.setBlendMode(.lighten)
+            for pool in pools {
+                if pool.color != "sight" { g.saveGState() }
+                defer { if pool.color != "sight" { g.restoreGState() } }
+                guard let first=pool.points.first else { continue }
+                g.beginPath()
+                g.move(to:CGPoint(x:first[0],y:first[1]))
+                for xy in pool.points.dropFirst() { g.addLine(to:CGPoint(x:xy[0],y:xy[1])) }
+                g.closePath(); g.clip()
+                if pool.color=="sight" {
+                    if inside {
+                        g.setFillColor(cityColor("#151f29"))
+                        g.fill(CGRect(x:pool.x-pool.radius,y:pool.y-pool.radius,width:2*pool.radius,height:2*pool.radius))
+                    } else {
+                        let colors=[cityColor("#42545f"),cityColor("#384951"),UIColor.clear.cgColor] as CFArray
+                        let p=CGPoint(x:pool.x,y:pool.y)
+                        if let sky=CGGradient(colorsSpace:CGColorSpaceCreateDeviceRGB(),colors:colors,locations:[0,0.55,1]) {
+                            g.drawRadialGradient(sky,startCenter:p,startRadius:0,endCenter:p,endRadius:pool.radius,options:[])
+                        }
+                    }
+                    continue
+                }
+                g.translateBy(x:pool.x,y:pool.y)
+                let r=pool.radius
+                if pool.color=="beam",let beam=beamImage {
+                    g.rotate(by:pool.angle)
+                    beam.draw(in:CGRect(x:0,y:-r,width:r,height:2*r),blendMode:.lighten,alpha:1)
+                } else {
+                    let tint=UIColor(cgColor:cityColor(pool.color=="bulb" ? "#a47d53" : pool.color=="cold" ? "#659197" : "#e0cfa7"))
+                    let colors=[tint.cgColor,tint.withAlphaComponent(0.83).cgColor,tint.withAlphaComponent(0).cgColor] as CFArray
+                    if let grad=CGGradient(colorsSpace:CGColorSpaceCreateDeviceRGB(),colors:colors,locations:[0,0.55,1]) {
+                        g.drawRadialGradient(grad,startCenter:.zero,startRadius:0,endCenter:.zero,endRadius:r,options:[])
+                    }
+                }
+            }
+        }
+        hallShade.texture=SKTexture(image:image)
+    }
+
+    private func drawLighting(_ frame: WorldFrame) {
+        let hall=frame.hallPools
+        hallShade.isHidden = hall==nil
+        if !frame.outdoor { drawRoomProps(frame) }
+        let inside = !frame.outdoor
+        if let hall {
+            let scale=max(0.01,field.xScale)
+            let rect=inside ? map.frame : CGRect(x:-field.position.x/scale,y:-field.position.y/scale,
+                width:size.width/scale,height:size.height/scale).insetBy(dx:-32,dy:-32)
+            drawHall(hall,inside:inside,rect:rect)
+        }
+        if frame.daylight { bulbs.forEach { $0.isHidden=true }; return }
+        for (i,lamp) in frame.lights.enumerated() {
+            let p=project(lamp.x,lamp.y,inside), rise=lamp.z * (inside ? 60 : 43)
+            if i==bulbs.count {
+                let bulb=SKShapeNode(ellipseOf:CGSize(width:6.4,height:3.6))
+                bulb.lineWidth=0.6; bulb.glowWidth=2; bulb.zPosition=9501
+                field.addChild(bulb);bulbs.append(bulb)
+            }
+            let bulb=bulbs[i]
+            bulb.isHidden=lamp.kind=="hand" || lamp.visible==false
+            bulb.position=CGPoint(x:p.x,y:p.y+rise)
+            bulb.fillColor=lamp.kind=="amber" ? cream : UIColor(red:0.78,green:0.89,blue:0.87,alpha:1)
+            bulb.strokeColor=bulb.fillColor
+        }
+        for bulb in bulbs.dropFirst(frame.lights.count) { bulb.isHidden=true }
     }
 
     private func project(_ x: Double, _ y: Double, _ inside: Bool) -> CGPoint {

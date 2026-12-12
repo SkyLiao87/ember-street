@@ -80,10 +80,10 @@ const Street = (() => {
     },
     bow: {
       name: "轻弩", icon: "bow", cost: { wood: 2, metal: 2 }, duration: 7,
-      desc: "随身携带，配两支可拾回的弩箭。能安静击退一只白天的普通感染者。",
+      desc: "随身携带，配两支可拾回的弩箭。能安静击退一只蛰伏的普通感染者。",
     },
     brace: {
-      name: "液压门撑", icon: "tools", cost: {}, duration: 8, absorb: 18,
+      name: "液压门撑", icon: "brace", cost: {}, duration: 8, absorb: 18,
       desc: "替门板承受重躯第一次砸击中的 18 点伤害，用后卸压。",
     },
     toolkit: {
@@ -91,7 +91,7 @@ const Street = (() => {
       desc: "停车后在车旁使用，恢复最多 45 点车况。",
     },
     muffler: {
-      name: "改装消音器", icon: "mute", cost: { metal: 2, parts: 1 }, duration: 8,
+      name: "改装消音器", icon: "muffler", cost: { metal: 2, parts: 1 }, duration: 8,
       desc: "带到修车铺或修理厂门外安装，车声范围减半。",
     },
   };
@@ -138,6 +138,132 @@ const Street = (() => {
   const outdoor = id => id === "street";
   const districtOf = id => building(id)?.district || "street";
   const layout = id => building(id)?.layout || id;
+  let edition = "evernight";
+  const setEdition = value => { edition = value === "daylight" ? value : "evernight"; };
+  const daylight = () => edition === "daylight";
+  const hasHandLamp = id => outdoor(id) || id==="annex" || !!building(id);
+  const darkHall = s => !daylight() && !outdoor(s.place);
+  const beam = { reach: 2.65, angle: Math.PI / 4, near: .72 };
+  const streetBeam = { reach: 4.8, angle: Math.PI * .22, near: .82 };
+  const sightRadius=12;
+  let streetWallCache;
+  function streetWalls(s) {
+    const {x,y}=s.p;
+    if (!streetWallCache || streetWallCache.x!==x || streetWallCache.y!==y || streetWallCache.seed!==s.citySeed)
+      streetWallCache={x,y,seed:s.citySeed,walls:City.buildingWalls(s.citySeed,s.p,sightRadius)};
+    return streetWallCache.walls;
+  }
+  const lampHeading = p => Number.isFinite(p.lampAngle) ? p.lampAngle : -Math.PI / 2;
+  function rayLength(p, dx, dy, limit, segments) {
+    let length = limit;
+    for (const [ax,ay,bx,by] of segments) {
+      const sx=bx-ax, sy=by-ay, cross=dx*sy-dy*sx;
+      if (Math.abs(cross)<1e-8) continue;
+      const x=ax-p.x, y=ay-p.y, t=(x*sy-y*sx)/cross, u=(x*dy-y*dx)/cross;
+      if (t>=0 && t<length && u>=0 && u<=1) length=t;
+    }
+    return length;
+  }
+  function clearSight(a,b,segments) {
+    const dx=b.x-a.x,dy=b.y-a.y,d=Math.hypot(dx,dy);
+    return d<.001 || rayLength(a,dx/d,dy/d,d,segments)>=d-.0001;
+  }
+  function inHandLight(s,point,light,segments) {
+    const dx=point.x-s.p.x, dy=point.y-s.p.y, d=Math.hypot(dx,dy);
+    if (d<.001) return true;
+    const angle=Math.atan2(dy,dx)-lampHeading(s.p);
+    if (d > light.reach*.86 || (d > light.near*.88 && Math.cos(angle)<Math.cos(light.angle*.89))) return false;
+    return clearSight(s.p,point,segments);
+  }
+  const hallVisible = (s,p) => !darkHall(s) || inHandLight(s,p,beam,walls(s.place));
+  const streetVisible = (s,p) => daylight() || !outdoor(s.place) || inHandLight(s,p,streetBeam,streetWalls(s));
+  const visibleFoes = s => s.enemies.filter(e=>e.place===s.place && dist(s.p,e)<36 && streetVisible(s,e));
+  function visibleEffect(s,f) {
+    if (f.place!==s.place) return false;
+    if (f.targetPlace!=="street" || !f.targetId || daylight() || !outdoor(s.place)) return true;
+    return streetVisible(s,s.enemies.find(e=>e.id===f.targetId) || f.body || f);
+  }
+  function visibleWindup(s) {
+    return s.enemies.find(e=>{
+      if (!(e.windup>0)) return false;
+      const impact=slamPoint(s.base,e.place,s.place);
+      return impact && (daylight() || !outdoor(s.place) || (e.place===s.place && streetVisible(s,e)) || dist(s.p,impact)<=heavyAttack.radius);
+    });
+  }
+  // Sample the cone and both sides of each wall end, so the shadow stops precisely at a doorway.
+  function lightFan(origin, heading, spread, radius, segments) {
+    const angles=[], full=spread===Math.PI, steps=full ? 32 : 20;
+    for (let i=0;i<=steps;i++) angles.push(-spread+2*spread*i/steps);
+    for (const [ax,ay,bx,by] of segments) for (const [x,y] of [[ax,ay],[bx,by]]) {
+      const a=Math.atan2(y-origin.y,x-origin.x)-heading;
+      const relative=Math.atan2(Math.sin(a),Math.cos(a));
+      for (const offset of [-.001,.001]) if (Math.abs(relative+offset)<spread) angles.push(relative+offset);
+    }
+    const points=full ? [] : [[origin.x,origin.y]];
+    for (const a of angles.sort((a,b)=>a-b)) {
+      const dx=Math.cos(heading+a),dy=Math.sin(heading+a),len=rayLength(origin,dx,dy,radius,segments);
+      points.push([origin.x+dx*len,origin.y+dy*len]);
+    }
+    return points;
+  }
+  let previousHallKey="", previousPools;
+  function hallPools(s,lights) {
+    if (daylight()) return null;
+    const outside=outdoor(s.place), p=s.p, heading=lampHeading(p), light=outside ? streetBeam : beam;
+    const lamps=(lights || lightSources(s)).slice(1).filter(l=>!outside || (l.visible && dist(p,l)<=sightRadius+l.radius/65));
+    const key=[s.citySeed,s.place,p.x,p.y,heading,...lamps.map(l=>[l.x,l.y,l.radius,l.kind].join(","))].join("/");
+    if (key===previousHallKey) return previousPools;
+    const segments=outside ? streetWalls(s) : walls(s.place), pools=[];
+    function add(origin,angle,spread,radius,color) {
+      const local=outside ? segments.filter(([ax,ay,bx,by])=>
+        bx>=origin.x-radius && ax<=origin.x+radius && by>=origin.y-radius && ay<=origin.y+radius) : segments;
+      pools.push({x:origin.x,y:origin.y,radius,color,angle,points:lightFan(origin,angle,spread,radius,local)});
+    }
+    // A practical lamp can light a distant wall, but the observer still has to see that wall.
+    add(p,0,Math.PI,sightRadius,"sight");
+    for (const l of lamps) add(l,0,Math.PI,l.radius/(outside ? 65 : 110),l.kind==="cold" ? "cold" : "bulb");
+    add(p,0,Math.PI,light.near,"near");
+    add(p,heading,light.angle,light.reach,"beam");
+    previousHallKey=key;
+    return previousPools=pools;
+  }
+  // Radii use the artwork's unscaled projection in both renderers.
+  function lightSources(s) {
+    const power=s.campaign?.projects?.power && s.campaign.power;
+    const lamps=[];
+    function lamp(x,y,z,radius,kind) { lamps.push({x,y,z,radius,kind}); }
+    if (outdoor(s.place)) {
+      const base=gate(s.base);
+      if (dist(s.p,base)<30) lamp(base.x+.36,base.y-.08,.7,power==="base" ? 156 : s.sites[s.base].lamp ? 111 : 66,"amber");
+      for (const tile of City.nearby(s.citySeed,s.p,1,1)) {
+        const o=tile.origin;
+        if (power==="street") {
+          for (const dx of [3.7,12.5]) lamp(o.x+dx,o.y+4.1,.9,118,"amber");
+        } else if (tile.hub || tile.variant===2) {
+          // A few doors still have a battery light during a grid outage.
+          lamp(o.x+7.8,o.y+3.26,.72,54,"cold");
+        }
+      }
+      if (s.campaign) for (const porch of Rebuild.litPorches(s)) {
+        if (dist(s.p,porch)<25) lamp(porch.x-.19,porch.y-.14,.68,75,"amber");
+      }
+      lamps.sort((a,b)=>dist(s.p,a)-dist(s.p,b));
+    } else {
+      const room=layouts[layout(s.place)];
+      const cold=layout(s.place)==="clinic";
+      lamp(room ? room.bench[0] : 3.2,.23,1.05,cold ? 100 : 112,cold ? "cold" : "amber");
+      if (s.sites[s.place]?.lamp || (s.place===s.base && power==="base")) {
+        lamp(2.64,5.08,.54,power==="base" && s.place===s.base ? 174 : 133,"amber");
+      }
+      if (s.place==="clinic" && power==="clinic") lamp(5.58,3.12,1.05,153,"cold");
+    }
+    const nearby=lamps.slice(0,7);
+    if (!daylight()) {
+      const outside=outdoor(s.place), segments=outside ? streetWalls(s) : walls(s.place);
+      for (const l of nearby) l.visible=(!outside || dist(s.p,l)<=sightRadius) && clearSight(s.p,l,segments);
+    }
+    return [{x:s.p.x,y:s.p.y,z:.38,radius:outdoor(s.place) ? 96 : 88,kind:"hand"},...nearby];
+  }
   let citySeed=City.defaultSeed;
   const setCity = seed => { citySeed=seed; City.make(seed); };
   const currentDistrict = s => outdoor(s.place) ? City.tileAt(citySeed,s.p.x,s.p.y) : City.make(citySeed).places.get(districtOf(s.place));
@@ -145,21 +271,30 @@ const Street = (() => {
     const b=building(id), tile=City.district(b.district), p={x:b.door,y};
     return tile ? City.point(tile,p) : p;
   }
+  const buildingIcons={clinic:"cross",pharmacy:"cross",garage:"tools",repair:"tools",depot:"crate",
+    laundry:"washer",bakery:"bread",grocer:"basket",guesthouse:"bed",office:"office",
+    school:"school",library:"book",station:"fireHelmet"};
   function doorMark(b) {
-    return {...gate(b.id),id:"door:"+b.id,type:"door",site:b.id,label:"进入"+b.name,icon:"door"};
+    return {...gate(b.id),id:"door:"+b.id,type:"door",site:b.id,label:"进入"+b.name,icon:buildingIcons[b.type || b.id] || "home"};
   }
   const daySeconds = 135,
     nights = [43, 51, 60];
+  // Each chapter gives the crew time for longer round trips. Players can still bar the door early.
+  const dayLength = (s, day=s.day) => !s.campaign || day<=3 ? daySeconds : day<=7 ? 600 : day<=11 ? 690 : 780;
+  const nightLength = (s, day=s.day) => day<=3 ? nights[day-1] : day<=7 ? 120 : day<=11 ? 150 : 180;
+  const bossNight = s => s.campaign?.mode==="endless" ? (s.day-s.campaign.completedDay)%5===0 :
+    s.day===3 || !!s.campaign && (s.day===7 || s.day===11 || s.campaign.finalArmed);
   const delivery = {
     partialAt: daySeconds * 3 / 11, leavesAt: daySeconds * 6 / 11, repair: 20,
     cart: { id: "supply", type: "event", place: "street", x: 8.08, y: 5.48, icon: "person", label: "交涉补给车" },
     drop: { id: "unload", type: "event", place: "street", x: 11.96, y: 5.48, icon: "wood", label: "帮老乔卸货" },
   };
-  const keybox = { id: "keybox", type: "event", place: "street", x: 1.55, y: 5.46, icon: "search", label: "取检修钥匙" };
-  const damper = { id: "damper", type: "event", place: "garage", x: 7.67, y: 1.04, icon: "tools", label: "拆液压缓冲器" };
+  const keybox = { id: "keybox", type: "event", place: "street", x: 1.55, y: 5.46, icon: "key", label: "取检修钥匙" };
+  const damper = { id: "damper", type: "event", place: "garage", x: 7.67, y: 1.04, icon: "damper", label: "拆液压缓冲器" };
+  const salvageMark = {id:"salvage",type:"salvage",icon:"parts",seconds:4};
   const salvageSites = {
-    2: {place:"clinic", label:"诊所周转箱", x:4.97, y:3.48, cargo:{parts:1,pads:2,cloth:2}},
-    3: {place:"garage", label:"车间备品箱", x:5.45, y:3.63, cargo:{parts:2,pads:1,metal:2}},
+    2: {...salvageMark,place:"clinic", label:"诊所周转箱", x:4.97, y:3.48, cargo:{parts:1,pads:2,cloth:2}},
+    3: {...salvageMark,place:"garage", label:"车间备品箱", x:5.45, y:3.63, cargo:{parts:2,pads:1,metal:2}},
   };
   const salvage = s => s.phase === "day" && !s.salvaged?.[s.day] ? salvageSites[s.day] : null;
   const fieldRules = { throwRange: 4.6, hearing: 4.5, ringing: 12, bowRange: 4.2, reload: 2.4, pickup: 1.6 };
@@ -182,7 +317,7 @@ const Street = (() => {
     let target = null, best = reach;
     for (const e of s.enemies) {
       const d = dist(e, s.p);
-      if (e.place === s.place && d <= best && clearEdge(s.place, s.p, e)) { target = e; best = d; }
+      if (e.place === s.place && d <= best && streetVisible(s,e) && clearEdge(s.place, s.p, e)) { target = e; best = d; }
     }
     return target;
   }
@@ -206,13 +341,16 @@ const Street = (() => {
   function freshAid() {
     return { order: null, kits: 0, panels: 0, kitsUsed: 0, hitsBlocked: 0 };
   }
+  function radioAvailableToday(s) {
+    return s.phase === "day" && !s.ending && s.day >= 2 &&
+      s.aid.order?.day !== s.day && s.elapsed + radio.pickup < dayLength(s);
+  }
   function canCallRadio(s) {
-    return s.phase === "day" && !s.ending && s.day >= 2 && s.place === s.base &&
-      s.aid.order?.day !== s.day && s.elapsed + radio.pickup < daySeconds;
+    return s.place === s.base && radioAvailableToday(s);
   }
   function reserveDrop(s, kind) {
     if (!Object.hasOwn(radio.stops, kind) || !canCallRadio(s)) return false;
-    s.aid.order = { day: s.day, kind, status: "reserved", until: Math.min(daySeconds, s.elapsed + radio.window) };
+    s.aid.order = { day: s.day, kind, status: "reserved", until: Math.min(dayLength(s), s.elapsed + radio.window) };
     return true;
   }
   function radioDrop(s) {
@@ -231,9 +369,19 @@ const Street = (() => {
       if (s.delivery.status === "waiting") return delivery.cart;
       if (s.delivery.status === "hauling") return delivery.drop;
     }
-    if (s.day === 3 && s.part === "locked") return keybox;
-    if (s.day === 3 && s.part === "key") return damper;
+    if (s.day === 3 || (s.campaign && s.day>3)) {
+      if (s.part === "locked") return keybox;
+      if (s.part === "key") return damper;
+    }
     return null;
+  }
+  function suppliesBeforeDusk(s) {
+    if (s.phase !== "day" || s.ending) return [];
+    const event = dayOpportunity(s);
+    const damper = s.campaign ? null : "液压缓冲器";
+    const truckOrPart = {supply:"老乔的补给车", unload:"卸货分成与手推车", keybox:damper, damper};
+    const radioSupply = radioDrop(s)?.name || (radioAvailableToday(s) ? "电台补给" : "");
+    return [truckOrPart[event?.id], radioSupply, salvage(s)?.label].filter(Boolean);
   }
   function supplyShare(elapsed, split) {
     const early = elapsed < delivery.partialAt;
@@ -257,6 +405,33 @@ const Street = (() => {
     [4, 6.5, 11.5, 16.2, 16.9, 18, 22, 30.8, 31.2, 31.4, 36],
     [3, 5, 8, 10, 13, 15, 23, 25, 27, 32, 34, 37, 41, 43, 46, 47.5],
   ];
+  const laterWaves = [[120,6],[150,7],[180,9]].map(([length,count])=>
+    Array.from({length:3*count},(_,i)=>6+Math.floor(i/count)*(length-20)/3+(i%count)*2.1));
+  // Three bursts leave time to mend the door and collect finished gear between attacks.
+  const campaignWaves = Array.from({length:20}, (_,n) => {
+    const day = n+4, total = Math.min(40, day+15+(day>=8 ? 1 : 0)+(day>=12 ? 1 : 0));
+    const gap = (nightLength({day})-20)/3, times = [];
+    for (let group=0; group<3; group++) {
+      const count = Math.floor((group+1)*total/3)-times.length;
+      for (let j=0; j<count; j++) times.push(6+group*gap+j*2.1);
+    }
+    return times;
+  });
+  const reinforced = s => s.campaign && s.day>=4 && (s.phase!=="night" || s.watchPattern===2);
+  function waveTimes(s) {
+    if (s.day<=3) return spawnTimes[s.day-1];
+    if (reinforced(s)) return campaignWaves[Math.min(s.day-4,campaignWaves.length-1)];
+    return laterWaves[s.day<=7 ? 0 : s.day<=11 ? 1 : 2];
+  }
+  function waveKind(s,i) {
+    if (bossNight(s) && i===6) return "heavy";
+    const extraFast = reinforced(s) && s.day>=8 && i%6===4 &&
+      i>=Math.floor(waveTimes(s).length*(s.day>=12 ? 1 : 2)/3);
+    return s.day>1 && (i%3===2 || extraFast) ? "fast" : "ordinary";
+  }
+  function bruteHealth(s) {
+    return heavyAttack.hp + (reinforced(s) ? 4*Math.min(4,Math.floor((s.day-3)/4)) : 0);
+  }
   const heavyAttack = {
     hp: 28, windup: 1.8, recovery: 2.6, radius: 1.45,
     doorDamage: 24, coreDamage: 20, bodyDamage: 18,
@@ -336,7 +511,7 @@ const Street = (() => {
       serial: 0,
       nightBase: null,
       ending: null,
-      journal: ["第 1 天 · 抵达西岸街区"],
+      journal: ["第 1 轮 · 抵达西岸街区"],
     };
   }
   function partitions(id) {
@@ -353,6 +528,8 @@ const Street = (() => {
     ];
   }
   const partitionsByPlace = Object.fromEntries(buildings.map((b) => [b.id, partitions(b.id)]));
+  // The receiving aisle wraps around a short return at the stockroom doorway.
+  partitionsByPlace.annex = [[0,3.68,6.2,3.68],[6.2,2.77,6.2,3.68],[7.4,3.68,8.65,3.68]];
   const walls = id => partitionsByPlace[layout(id)];
   const solids = {
     annex: [[4.98, 0.42, 2.7, 0.73], [0.46, 0.45, 1.8, 0.85]],
@@ -397,6 +574,13 @@ const Street = (() => {
       return false;
     return barriers[room].every((s) => segmentDistance(x, y, ...s) > 0.15);
   }
+  function restoreAnnexFooting(p) {
+    if (!partitionsByPlace.annex.some(w=>segmentDistance(p.x,p.y,...w)<=.15)) return;
+    // Older runs could save on the footprint of the new partition.
+    for (const [dx,dy] of [[0,.18],[0,-.18],[.18,0],[-.18,0],[.18,.18],[-.18,.18],[.18,-.18],[-.18,-.18]]) {
+      if (walkable("annex",p.x+dx,p.y+dy)) { p.x+=dx; p.y+=dy; return; }
+    }
+  }
   function clearEdge(place, a, b) {
     const dx = b.x - a.x,
       dy = b.y - a.y;
@@ -428,6 +612,12 @@ const Street = (() => {
     }
     return true;
   }
+  function cupboardArt(place,index,empty) {
+    if (empty) return "empty";
+    if (place==="home" && index===1) return "wrap";
+    if (index===0 && (place==="clinic" || City.building(place)?.type==="pharmacy")) return "medical";
+    return "plain";
+  }
   function objects(s) {
     const opportunity = dayOpportunity(s);
     const bolts = s.field.drops.filter(d => d.place === s.place).map(d => ({
@@ -453,6 +643,7 @@ const Street = (() => {
       label: site.looted[i] ? v[0] + " · 已搜过" : "搜索" + v[0],
       icon: "search",
       empty: site.looted[i],
+      cupboard: cupboardArt(b.id,i,site.looted[i]),
     }));
     out.push(
       { id: "exit", type: "exit", x: 2.24, y: 4.91, label: "回到街上", icon: "door" },
@@ -469,7 +660,7 @@ const Street = (() => {
       out.push({ id: "npc", type: "npc", x: 3.05, y: 3.52, label: "招募阿岚", icon: "person" });
     if (opportunity?.place === s.place) out.push(opportunity);
     const cache = salvage(s);
-    if (cache?.place === s.place) out.push({ ...cache, id:"salvage", type:"salvage", icon:"parts" });
+    if (cache?.place === s.place) out.push(cache);
     return out.concat(bolts);
   }
   function path(place, from, to) {
@@ -495,6 +686,154 @@ const Street = (() => {
       if (tail.length) return route.concat(tail);
     }
     return [];
+  }
+  const hearing={steps:1.12,felt:.64};
+  const hubSleepers=[{x:4.68,y:5.84},{x:11.58,y:5.12},{x:2.01,y:5.76}];
+  function districtSleepers(tile,day,campaign) {
+    if (tile.hub) return [hubSleepers[day===3 ? 2 : 0],hubSleepers[1]].slice(0,day===1 ? 1 : 2);
+    const at=tile.variant, positions=[City.point(tile,{x:4.1+2.2*at,y:at%2 ? 4.25 : 6.47})];
+    if (campaign && day>=4 && at<(day>=12 ? 3 : day>=8 ? 2 : 1)) {
+      const x=at%2 ? 3.2 : 13.8;
+      positions.push(City.point(tile,{x,y:8.7}));
+      if (day>=12 && tile.zone===3) positions.push(City.point(tile,{x:17-x,y:8.2}));
+    }
+    return positions;
+  }
+  const pathClearance=(p,points)=>points.reduce((best,b,i)=>i ?
+    Math.min(best,segmentDistance(p.x,p.y,points[i-1].x,points[i-1].y,b.x,b.y)) : best,Infinity);
+  function linenTinPocket(cut,leg,pass,guard) {
+    const side=Math.atan2(guard.y-pass.y,guard.x-pass.x);
+    for (const lead of [2.8,2.1,3.5,1.8,4.2]) {
+      let next=leg, from=pass, left=lead;
+      while (next>0) {
+        const a=cut[next-1], length=dist(from,a);
+        if (length>left) {
+          from={x:from.x+(a.x-from.x)*left/length,y:from.y+(a.y-from.y)*left/length};
+          break;
+        }
+        from=a; left-=length; next--;
+      }
+      if (dist(from,guard)<1.6 || pathClearance(guard,[...cut.slice(0,next),from])<hearing.steps+.12) continue;
+      for (const turn of [0,.5,-.5,1,-1,1.55,-1.55,2.15,-2.15,Math.PI]) for (const reach of [2.3,1.6,3,4,1.2]) {
+        const angle=side+turn, drain={x:guard.x+reach*Math.cos(angle),y:guard.y+reach*Math.sin(angle)};
+        if (!validToss(from,drain) || pathClearance(drain,cut)<1.45 || dist(from,drain)<1.55 || !clearEdge("street",from,drain)) continue;
+        if (!clearEdge("street",guard,drain)) {
+          // A recessed drain can be audible around the corner. Leave time to reach it while it rings.
+          const detour=path("street",guard,drain);
+          if (!detour.length || pathClearance(from,[guard,...detour])<hearing.steps ||
+              detour.reduce((length,p,i)=>length+dist(i ? detour[i-1] : guard,p),0)>fieldRules.ringing/2) continue;
+        }
+        return {from,drain,next};
+      }
+    }
+    return null;
+  }
+  function linenVerge(walk,point) {
+    if (!walk) return point;
+    const clear=p=>pathClearance(p,walk.cut)>hearing.steps+.18 && pathClearance(p,walk.outer)>hearing.steps+.32;
+    if (clear(point)) return point;
+    const tile=City.tileAt(citySeed,point.x,point.y);
+    for (const radius of [1.65,3.3,4.95]) for (const [dx,dy] of [[0,1],[1,0],[-1,0],[0,-1],[1,1],[-1,1]]) {
+      const p={x:point.x+dx*radius,y:point.y+dy*radius};
+      if (City.tileAt(citySeed,p.x,p.y)===tile && walkable("street",p.x,p.y) && clear(p)) return p;
+    }
+    return point;
+  }
+  let lastLinenWalk;
+  function linenWalk(pharmacy,laundry) {
+    if (!building(pharmacy) || !building(laundry)) return null;
+    if (lastLinenWalk?.pharmacy===pharmacy && lastLinenWalk.laundry===laundry) return lastLinenWalk.plan;
+    const from=gate(pharmacy,3.91), to=gate(laundry), candidates=[];
+    const verges=City.make(citySeed).tiles.filter(t=>
+      Math.abs(t.origin.x+8-(from.x+to.x)/2)<Math.abs(from.x-to.x)/2+30 &&
+      Math.abs(t.origin.y+5-(from.y+to.y)/2)<Math.abs(from.y-to.y)/2+18)
+      .flatMap(t=>t.hub ? hubSleepers : districtSleepers(t,12,true));
+    function add(bends) {
+      const points=[from];
+      let length=0;
+      for (const end of [...bends,to]) {
+        const start=points.at(-1), d=dist(start,end);
+        if (d<.015) continue;
+        if (!clearEdge("street",start,end)) return;
+        points.push(end); length+=d;
+      }
+      const clearance=Math.min(...verges.map(p=>pathClearance(p,points)));
+      candidates.push({points,length,clearance});
+    }
+    add([]);
+    add(path("street",from,to));
+    const tiles=new Set([City.tileAt(citySeed,from.x,from.y),City.tileAt(citySeed,to.x,to.y)]);
+    for (const tile of tiles) {
+      const o=tile.origin, buildings=City.buildingsIn(tile);
+      if (Math.abs(to.y-from.y)>2) {
+        const lanes=[City.junction.x,City.bounds.west+.7,City.bounds.east-.7];
+        for (let i=1;i<buildings.length;i++) lanes.push((buildings[i-1].x+buildings[i-1].w+buildings[i].x)/2);
+        for (const local of lanes) {
+          const x=o.x+local;
+          add([{x,y:from.y},{x,y:to.y}]);
+        }
+      }
+      if (Math.abs(to.x-from.x)>2) for (const local of [4.1,5.25,7.65,9.85]) {
+        const y=o.y+local;
+        add([{x:from.x,y},{x:to.x,y}]);
+      }
+    }
+    function pair() {
+      candidates.sort((a,b)=>Number(b.clearance>=hearing.felt+.08)-Number(a.clearance>=hearing.felt+.08) || a.length-b.length);
+      for (const cut of candidates) {
+        const outer=candidates.filter(r=>r.length>=cut.length+5.5)
+          .sort((a,b)=>Number(b.clearance>=hearing.steps+.18)-Number(a.clearance>=hearing.steps+.18) ||
+            Math.abs(a.length-cut.length-12)-Math.abs(b.length-cut.length-12));
+        for (const wide of outer) {
+          for (let i=1;i<cut.points.length;i++) {
+            const a=cut.points[i-1], b=cut.points[i], d=dist(a,b);
+            if (d<2.8) continue;
+            for (const t of [.5,.3,.7]) for (const side of [-1,1]) {
+              const pass={x:a.x+(b.x-a.x)*t,y:a.y+(b.y-a.y)*t};
+              const offset=side*(hearing.steps+hearing.felt)/2;
+              const guard={x:pass.x-(b.y-a.y)/d*offset,y:pass.y+(b.x-a.x)/d*offset};
+              if (!clearEdge("street",pass,guard) || dist(guard,from)<2.1 || dist(guard,to)<2.1 ||
+                  pathClearance(guard,cut.points)<hearing.felt+.1 || pathClearance(guard,wide.points)<2.25) continue;
+              const tin=linenTinPocket(cut.points,i,pass,guard);
+              if (tin) return {cut:cut.points,outer:wide.points,guard,pass,tin};
+            }
+          }
+        }
+      }
+      return null;
+    }
+    let plan=pair();
+    if (!plan) {
+      // When buildings across district lines block every right-angle shortcut, use the outer pavement.
+      const tile=City.tileAt(citySeed,to.x,to.y);
+      for (const x of [1,8.35,15.8]) {
+        const corner=City.point(tile,{x,y:9.85});
+        const out=path("street",from,corner), back=path("street",corner,to);
+        if (out.length && back.length) add([...out,...back]);
+      }
+      plan=pair();
+    }
+    if (plan) {
+      plan.chalk=[];
+      const {x,y}=plan.tin.drain;
+      const grill=(dx,dy)=>({x:x+dx,y:y+dy});
+      plan.chalk.push({lane:"drain",points:[grill(-.28,-.17),grill(.28,-.17),grill(.28,.17),grill(-.28,.17),grill(-.28,-.17)]});
+      for (const dx of [-.16,0,.16]) plan.chalk.push({lane:"drain",points:[grill(dx,-.17),grill(dx,.17)]});
+      for (const lane of ["cut","outer"]) {
+        const points=plan[lane];
+        for (let i=1;i<points.length;i++) {
+          const a=points[i-1], b=points[i], d=dist(a,b), dx=(b.x-a.x)/d,dy=(b.y-a.y)/d;
+          for (let n=1;n<d-.35;n+=4.5) {
+            const x=a.x+n*dx,y=a.y+n*dy;
+            const tip={x:x+.18*dx,y:y+.18*dy};
+            plan.chalk.push({lane,points:[{x:x-.12*dx-.14*dy,y:y-.12*dy+.14*dx},tip,
+              {x:x-.12*dx+.14*dy,y:y-.12*dy-.14*dx}]});
+          }
+        }
+      }
+    }
+    lastLinenWalk={pharmacy,laundry,plan};
+    return plan;
   }
   // Only bends around nearby buildings or interior partitions need the fine grid.
   function gridPath(place,from,to,tile) {
@@ -590,14 +929,15 @@ const Street = (() => {
   return {
     buildings,
     byId,
-    building, outdoor, districtOf, currentDistrict, layout, gate, doorMark, setCity, newSite,
+    building, outdoor, districtOf, currentDistrict, layout, gate, doorMark, setCity, newSite, lightSources,
+    setEdition, daylight, hasHandLamp, darkHall, hallVisible, streetVisible, visibleFoes, visibleEffect, visibleWindup, hallPools, cupboardArt,
     layouts,
     resources, salvage,
     recipes,
     fieldRules, freshField, tossPoint, validToss, bowTarget, applyCrewRepair,
-    delivery, newDelivery, dayOpportunity, supplyShare, supplyManifest, cartCrew,
+    delivery, newDelivery, dayOpportunity, suppliesBeforeDusk, supplyShare, supplyManifest, cartCrew,
     radio, freshAid, canCallRadio, reserveDrop, radioDrop,
-    daySeconds,
+    daySeconds, dayLength, nightLength, waveTimes, waveKind, bruteHealth, bossNight,
     nights,
     spawnTimes,
     heavyAttack,
@@ -606,8 +946,8 @@ const Street = (() => {
     slamPoint,
     advanceSlam,
     fresh,
-    dist,
-    walls,
+    dist,hearing,districtSleepers,linenWalk,linenVerge,
+    walls, restoreAnnexFooting,
     walkable,
     objects,
     path,
@@ -628,9 +968,9 @@ const Transport = (() => {
     {id:"battery",label:"安装备用电瓶",icon:"battery",seconds:3},
     {id:"refuel",label:"加油",icon:"fuel",seconds:2.5},
     {id:"repair",label:"使用维修箱",icon:"toolkit",seconds:3},
-    {id:"muffler",label:"安装消音器",icon:"mute",seconds:4},
-    {id:"load",label:"把手上的货装车",icon:"wood",seconds:3},
-    {id:"take",label:"从车上取货",icon:"wood",seconds:2},
+    {id:"muffler",label:"安装消音器",icon:"muffler",seconds:4},
+    {id:"load",label:"把手上的货装车",icon:"crate",seconds:3},
+    {id:"take",label:"从车上取货",icon:"crate",seconds:2},
     {id:"unload",label:"卸入据点",icon:"home",seconds:3},
     {id:"board",label:"上车驾驶",icon:"pickup",seconds:0},
   ];
@@ -642,10 +982,16 @@ const Transport = (() => {
   const speed=car=>spec(car).speed*(car.quiet ? 0.65 : 1);
   const noiseRadius=(car,quiet=car.quiet)=>spec(car).noise*(car.muffler ? 0.5 : 1)*(quiet ? 0.4 : 1);
   const drivingMode=car=>(car.quiet ? "低噪慢行" : "常速")+" · 车声 "+Math.round(noiseRadius(car)*100)/100+" 格";
-  const used=car=>car.wood+(car.damper ? damperSize : 0)+Households.materialCount(car.materials);
+  const parcelSlots=holder=>typeof Rebuild==="undefined" ? 0 : Rebuild.parcelSlots(holder);
+  const ordinarySlots=car=>car.wood+(car.damper ? damperSize : 0)+Households.materialCount(car.materials);
+  const used=car=>ordinarySlots(car)+parcelSlots(car);
   const space=car=>spec(car).capacity-used(car);
   const cargoText=(wood,damper,goods)=>[wood>0 ? "撑木 ×"+wood : "",damper ? "液压缓冲器 ×1" : "",
     Households.materialCount(goods) ? Households.materialText(goods) : ""].filter(Boolean).join("、") || "空车";
+  function loadText(car) {
+    return [ordinarySlots(car) ? cargoText(car.wood,car.damper,car.materials) : "",
+      parcelSlots(car) ? Rebuild.parcelLabel(car) : ""].filter(Boolean).join(" · ") || "空车";
+  }
   function initialize(s) {
     const t=s.transport ??= {};
     const number=(n,max)=>Number.isFinite(n) ? Math.max(0,Math.min(max,n)) : 0;
@@ -672,20 +1018,25 @@ const Transport = (() => {
       if (car.driving) { mounted=true; car.x=s.p.x; car.y=s.p.y; }
       car.damper=!damperStored && s.part==="vehicle" && car.damper===true;
       damperStored ||= car.damper;
-      const room=capacity-(car.damper ? damperSize : 0);
+      const room=Math.max(0,capacity-parcelSlots(car)-(car.damper ? damperSize : 0));
       car.wood=Math.floor(number(car.wood,room));
       car.materials=Households.pickMaterials(car.materials || {},room-car.wood);
     }
     if (s.part==="vehicle" && !damperStored) s.part="carried";
   }
-  const range=car=>Math.min(car.fuel/spec(car).fuelRate,car.condition/wear);
+  const range=(car,fuel=car.fuel)=>Math.min(fuel/spec(car).fuelRate,car.condition/wear);
+  const fuelSpace=s=>Math.max(0,carry-s.transport.fuel);
   const near=(s,car)=>Street.outdoor(s.place) && Street.dist(s.p,car)<1.15;
   function atRepairShop(s,car) {
     const tile=City.tileAt(s.citySeed,car.x,car.y);
     return tile && City.buildingsIn(tile).some(b=>(b.id==="garage" || b.type==="repair") && Street.dist(car,Street.gate(b.id))<2);
   }
   const stopAt=(s,id)=>City.make(s.citySeed).fuel.get(id);
+  const atFuelStop=(s,stop)=>!!stop && Street.outdoor(s.place) && Street.dist(s.p,stop)<.95;
   const stock=(s,stop)=>Math.max(0,stop.stock-(s.transport.fuelTaken[stop.id]||0));
+  const fuelInView=(position,stop)=>Street.dist(position,stop)<22;
+  const nearbyFuel=(s,position)=>City.nearby(s.citySeed,position,1,2)
+    .flatMap(tile=>tile.fuelStops.filter(stop=>fuelInView(position,stop)));
   const mark=car=>({id:car.id,type:"vehicle",x:car.x,y:car.y,icon:car.id,name:spec(car).name,
     label:spec(car).name+(used(car) ? " · "+used(car)+"/"+spec(car).capacity : "")});
   function marks(s) {
@@ -700,7 +1051,7 @@ const Transport = (() => {
           label:"货仓备料 · "+(count ? "余 "+count+" 件" : "已取空"),empty:!count});
       }
       for (const stop of tile.fuelStops) {
-        if (Street.dist(s.p,stop)>=22) continue;
+        if (!fuelInView(s.p,stop)) continue;
         const left=stock(s,stop);
         out.push({id:stop.id,type:"vehicle-fuel",x:stop.x,y:stop.y,icon:"fuel",
           label:stop.name+" · "+(left>0.001 ? "余 "+liters(left)+" L" : "已取空"),empty:left<=0.001});
@@ -748,9 +1099,10 @@ const Transport = (() => {
       return "找到备用电瓶和便携维修箱";
     }
     const stop=stopAt(s,id);
-    if (!stop || !Street.outdoor(s.place) || Street.dist(s.p,stop)>=0.95) return "";
-    if (carry-t.fuel<0.001) return "随身汽油桶已满";
-    const amount=Math.min(carry-t.fuel,stock(s,stop));
+    if (!atFuelStop(s,stop)) return "";
+    const space=fuelSpace(s);
+    if (space<0.001) return "随身汽油桶已满";
+    const amount=Math.min(space,stock(s,stop));
     if (amount<0.001) return "这里的汽油已取空";
     t.fuel+=amount;
     t.fuelTaken[id]=(t.fuelTaken[id]||0)+amount;
@@ -769,13 +1121,14 @@ const Transport = (() => {
     Households.record(s,text+" · "+Households.piles[pile].name);
     return text+" · 载货 "+used(car)+"/"+spec(car).capacity;
   }
-  const unloadNear=(s,car)=>near(s,car) && Street.dist(car,Street.gate(s.base))<0.95 &&
-    Street.dist(s.p,Street.gate(s.base))<0.95;
+  const atUnloadPoint=(point,gate)=>Street.dist(point,gate)<0.95;
+  const unloadNear=(s,car)=>near(s,car) && atUnloadPoint(car,Street.gate(s.base)) && atUnloadPoint(s.p,Street.gate(s.base));
   function unload(s,car) {
     if (!unloadNear(s,car) || !used(car)) return "";
-    const name=spec(car).name, text=cargoText(car.wood,car.damper,car.materials);
+    const name=spec(car).name, text=loadText(car);
     if (car.wood || car.damper) Households.unloadCargo(s,car.wood,car.damper,"motor",name);
     Households.depositMaterials(s,car.materials,name+"卸下");
+    if (parcelSlots(car)) Rebuild.storeParcels(s,car);
     car.wood=0;
     car.damper=false;
     car.materials={};
@@ -809,7 +1162,7 @@ const Transport = (() => {
         if (!car.ready) return "先安装备用电瓶";
         if (car.condition<=0.001) return "车况为零，先维修";
         if (car.fuel<=0.001) return "油箱没油";
-        if (s.block.cart?.pushing && (s.block.cart.wood || s.part==="cart")) return "先给手推车卸货";
+        if (s.block.cart?.pushing && (s.block.cart.wood || s.part==="cart" || parcelSlots(s.block.cart))) return "先给手推车卸货";
         return "";
     }
     return "操作不可用";
@@ -883,16 +1236,16 @@ const Transport = (() => {
   function vehicleSummary(car) {
     const {tank,capacity,fuelRate}=spec(car);
     return {...mark(car),oil:liters(car.fuel),tank,capacity,rate:liters(10*fuelRate),noise:noiseRadius(car,false),muffler:car.muffler,driving:car.driving,
-      count:used(car),cargo:cargoText(car.wood,car.damper,car.materials),ready:car.ready,condition:Math.ceil(car.condition)};
+      count:used(car),cargo:loadText(car),ready:car.ready,condition:Math.ceil(car.condition)};
   }
   function status(s,car) {
     const t=s.transport;
     const useful=({id})=>id==="battery" ? !car.ready : id==="muffler" ? !car.muffler : id==="load" ? s.block.haul>0 || s.part==="carried" || Households.materialCount(s.block.materialBag)>0 :
-      id==="take" ? used(car)>0 : id==="unload" ? used(car)>0 && unloadNear(s,car) : true;
+      id==="take" ? ordinarySlots(car)>0 : id==="unload" ? used(car)>0 && unloadNear(s,car) : true;
     return {...vehicleSummary(car),fuel:liters(t.fuel),battery:t.battery,kits:t.kits,mufflers:t.mufflers,
       actions:car.driving ? [] : actions.filter(useful).map(a=>({...a,blocked:blocked(s,car,a.id)}))};
   }
-  return {liters,initialize,get,fleet,driver,spec,speed,noiseRadius,drivingMode,used,space,range,near,stopAt,stock,mark,marks,stations,collect,
-    depotAt,depotStock,depots,atDepot,takeDepot,pileAmount,loadPile,unload,
+  return {liters,initialize,get,fleet,driver,spec,speed,noiseRadius,drivingMode,used,space,range,fuelSpace,near,atUnloadPoint,stopAt,atFuelStop,stock,nearbyFuel,mark,marks,stations,collect,
+    depotAt,depotStock,depots,atDepot,takeDepot,pileAmount,loadPile,unloadNear,unload,
     actions,blocked,service,park,drive,status,vehicleSummary};
 })();

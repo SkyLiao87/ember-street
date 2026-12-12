@@ -1,57 +1,197 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const { readFileSync } = require("node:fs");
-const { join } = require("node:path");
-const { Script, createContext } = require("node:vm");
+const {launch,waitFor}=require("./game-run.cjs");
 
-const scripts = ["mobile/Resources/engine-host.js", "city.js", "world.js", "households.js", "equipment.js", "game.js"]
-  .map(file => new Script(readFileSync(join(__dirname, "..", file), "utf8"), { filename: file }));
-
-function launch(seed, oldRun) {
-  const saves = new Map();
-  if (oldRun) saves.set("ember-street.single.v1",JSON.stringify(oldRun));
-  let nextSeed = seed;
-  let game;
-  function load() {
-    const context = createContext({
-      emberLoad: key => saves.get(key) ?? null,
-      emberSave: (key, value) => saves.set(key, value),
-      emberTone() {},
-      emberFoley() {}
-    });
-    if (seed !== undefined) context.Math = Object.create(Math, {
-      random: {value: () => (nextSeed++ >>> 0) / 0x100000000}
-    });
-    for (const script of scripts) script.runInContext(context);
-    game = context.emberGame;
+function approachMark(game,id,[x,y]) {
+  const visible=()=>game.map().marks.some(mark=>mark.id===id);
+  if (!visible()) {
+    game.act("sceneTap",{x,y});
+    waitFor(game,visible);
   }
-  load();
-  return {
-    status: () => JSON.parse(game.status()),
-    map: () => JSON.parse(game.view()),
-    art: id => JSON.parse(game.cityArt(id)),
-    saved: () => JSON.parse(saves.get("ember-street.single.v1")),
-    detail: () => JSON.parse(game.details()),
-    atlas: () => JSON.parse(game.atlas()),
-    navigation: () => JSON.parse(game.mapState()),
-    act: (name, value, extra) => game.action(name, value, extra),
-    advance(seconds) {
-      for (let i=0; i<Math.round(seconds*20); i++) game.step(0.05);
-    },
-    relaunch() {
-      game.action("save");
-      load();
-    }
+}
+const roomLoot={
+  home:[[1.1,1.35],[5.55,1.15],[6.98,3.68]],
+  clinic:[[1.3,1.2],[6.65,1.25],[7.3,4.1]],
+  garage:[[1.45,1.28],[6.05,1.2],[7.18,3.72]],
+};
+
+test("repeated taps keep cabinet progress while choosing another cabinet changes targets", () => {
+  const game=launch();
+  game.act("edition","daylight");
+  game.act("resume");
+  game.act("visit","home");
+  waitFor(game,()=>game.map().place==="home");
+  game.act("sceneMark","loot:0");
+  waitFor(game,()=>game.map().search>0);
+  game.advance(0.35);
+  const progress=game.map().search;
+  game.act("object","loot:0");
+  assert.equal(game.map().search,progress);
+  game.act("sceneMark","loot:1");
+  assert.equal(game.map().search,null);
+  waitFor(game,()=>game.status().searched===1);
+  assert.deepEqual(game.saved().sites.home.looted,[false,true,false]);
+});
+
+for (const [site,corner,wall,door,inside] of [
+  ["home",[5.32,2.55],[5.38,2.25],[6.05,2.76],[6.04,1.76]],
+  ["clinic",[7.05,2.84],[6.95,2.46],[6.08,2.84],[6.29,1.78]],
+  ["garage",[5.54,2.62],[5.66,2.28],[6.54,2.53],[6.38,1.76]],
+]) test(site+" hides cupboard art and actions behind a wall and keeps the search across editions", () => {
+  const g=launch(413,undefined,"en");
+  g.act("resume"); g.act("visit",site);
+  waitFor(g,()=>g.map().place===site);
+  const targets=()=>g.map().marks.filter(m=>m.type==="loot").map(m=>m.id);
+  const walk=(x,y)=>{
+    g.act("sceneTap",{x,y});
+    waitFor(g,()=>Math.hypot(g.map().player.x-x,g.map().player.y-y)<.02);
   };
-}
+  assert.deepEqual(targets(),[]);
+  assert.ok(g.map().hallPools.some(pool=>pool.color===(site==="clinic" ? "cold":"bulb")));
+  g.act("sceneMark","loot:1"); g.advance(.3);
+  assert.equal(g.map().target,undefined);
+  walk(...corner);
+  const position=g.map().player;
+  g.act("sceneTap",{x:wall[0],y:wall[1]});
+  assert.deepEqual([g.map().player.x,g.map().player.y],[position.x,position.y]);
+  assert.ok(!targets().includes("loot:1"));
+  g.act("sceneMark","loot:1"); assert.equal(g.map().search,null);
+  walk(...door); walk(...inside);
+  assert.deepEqual(targets(),["loot:1"]);
+  assert.equal(g.map().marks.find(m=>m.id==="loot:1").cupboard,site==="home" ? "wrap" : "plain");
+  g.act("sceneMark","loot:1");g.advance(.4);
+  const searching=g.map(), day=g.status().day;
+  assert.ok(searching.search>0);
+  g.act("edition","daylight");
+  assert.equal(g.map().hallPools,null);assert.equal(targets().length,3);
+  assert.deepEqual(g.map().player,searching.player);assert.equal(g.map().search,searching.search);
+  g.act("edition","evernight");
+  waitFor(g,()=>g.status().searched===1);
+  assert.deepEqual(g.saved().sites[site].looted,[false,true,false]);
+  const bag=g.status().bag;
+  g.act("edition","daylight");g.relaunch();
+  assert.ok(g.map().daylight);assert.deepEqual(g.status().bag,bag);
+  assert.equal(g.status().day,day);assert.deepEqual(g.map().player,searching.player);
+  assert.equal(g.map().marks.find(m=>m.id==="loot:1").cupboard,"empty");
+  assert.equal(g.map().marks.find(m=>m.id==="loot:0").cupboard,site==="clinic" ? "medical" : "plain");
+});
 
-function waitFor(game, ready, seconds = 22) {
-  for (let i=0; i<=seconds*5; i++) {
-    if (ready()) return;
-    game.advance(0.2);
+test("a lured infected and its overhead cue appear together at the street corner, with the same run in daylight", () => {
+  const fresh=launch(413);fresh.act("resume");const run=fresh.saved();
+  const foe=run.enemies[0], location={x:4.53,y:2.38};
+  Object.assign(run.p,{x:3.2,y:3.55});Object.assign(foe,location,{sleep:false});
+  run.field.lure={place:"street",...location,until:run.elapsed+12,targets:[foe.id]};
+  const g=launch(413,run);g.act("resume");
+  const aim=()=>{const p=g.map().player;g.act("sceneAim",{x:location.x-p.x,y:location.y-p.y});};
+  aim();const behind=g.map();
+  assert.deepEqual(behind.foes,[]);assert.ok(behind.marks.some(m=>m.id==="door:home"));
+  g.act("edition","daylight");assert.deepEqual(g.map().player,behind.player);
+  assert.equal(g.map().foes[0].followingTin,true);assert.equal(g.map().foes[0].id,foe.id);
+  g.act("edition","evernight");assert.deepEqual(g.map().foes,[]);
+  g.act("ground",{x:4.48,y:3.75});waitFor(g,()=>Math.abs(g.map().player.x-4.48)<.02);
+  g.act("sceneAim",{x:1,y:.3});const corner=g.map();assert.deepEqual(corner.foes,[]);
+  aim();assert.equal(g.map().foes[0].followingTin,true);assert.equal(g.map().player.x,corner.player.x);
+  g.act("sceneAim",{x:-1,y:1});assert.deepEqual(g.map().foes,[]);
+  g.relaunch();assert.equal(g.saved().enemies[0].hp,foe.hp);assert.deepEqual(g.saved().field.lure.targets,[foe.id]);
+});
+
+test("hidden side stock rejects taps, becomes loot at the shelf and stays carried across editions", () => {
+  const first=launch(413);
+  first.act("resume");first.advance(12);first.act("save");
+  const run=first.saved();
+  const g=launch(undefined,{...run,place:"annex",block:{...run.block,inside:"qiao"},p:{...run.p,x:2.24,y:4.68}});
+  g.act("resume");
+  const targets=()=>g.map().marks.filter(m=>m.storageArt);
+  const walk=(x,y)=>{
+    g.act("sceneTap",{x,y});
+    waitFor(g,()=>Math.hypot(g.map().player.x-x,g.map().player.y-y)<.02);
+  };
+  assert.equal(g.map().place,"annex-qiao");assert.deepEqual(targets(),[]);
+  walk(5.3,3.94);
+  for (const [id,x] of [["qiao-materials",4.758],["shelf",5.368]]) {
+    g.act("sceneTap",{x,y:3.68});
+    assert.deepEqual(targets(),[]);
+    g.act("sceneMark",id);g.act("object",id);
+    assert.equal(g.map().search,null);assert.equal(g.map().target,undefined);
   }
-  assert.fail(JSON.stringify(game.status()));
-}
+  walk(6.8,3.99);walk(6.78,2.58);walk(6.05,2.2);
+  assert.deepEqual(targets().map(m=>m.id),["shelf"]);
+  const before=run.block.people.qiao.stock;
+  g.act("sceneMark","shelf");
+  waitFor(g,()=>g.saved().block.takenHere===3);
+  const spot=g.map().player;
+  const checkStock=()=>{
+    assert.equal(g.saved().block.haul,3);
+    assert.equal(g.saved().block.people.qiao.stock,before-3);
+    assert.equal(targets().find(m=>m.id==="shelf").storageArt,"side-rack-"+(before-3));
+    assert.deepEqual(g.map().player,spot);
+  };
+  g.act("edition","daylight");checkStock();
+  assert.deepEqual(targets().map(m=>m.id),["shelf","qiao-materials"]);
+  g.relaunch();checkStock();
+  g.act("edition","evernight");assert.deepEqual(targets().map(m=>m.id),["shelf"]);
+  const old=g.saved();
+  const migrated=launch(undefined,{...old,p:{...old.p,x:5.1,y:3.68}});
+  assert.equal(migrated.map().place,"annex-qiao");assert.equal(migrated.map().player.x,5.1);
+  assert.ok(Math.abs(migrated.map().player.y-3.68)>.15);
+  migrated.act("save");assert.equal(migrated.saved().block.haul,3);
+});
+
+test("the daily crate can be reached from another room and only pays once before dusk", () => {
+  const first=launch();
+  first.act("resume");
+  const saved=first.saved();
+  for (const [day,destination] of [[2,"clinic"],[3,"garage"]]) {
+    const game=launch(undefined,{...saved,day,place:"home",p:{...saved.p,x:2.24,y:4.75}});
+    game.act("resume");
+    const bag=game.status().bag;
+    const {cargo}=game.detail().cache;
+    game.act("event","salvage");
+    waitFor(game,()=>game.map().place===destination && game.map().search>0);
+    game.advance(1);
+    const progress=game.map().search;
+    game.act("event","salvage");
+    game.act("sceneMark","salvage");
+    assert.equal(game.map().search,progress);
+    waitFor(game,()=>!game.detail().cache,3.2);
+    game.act("event","salvage");
+    game.advance(4.5);
+    for (const [key,count] of Object.entries(cargo)) assert.equal(game.status().bag[key],bag[key]+count);
+    game.relaunch();
+    assert.equal(game.detail().cache,null);
+  }
+  const late=launch(undefined,{...saved,day:2,place:"clinic",elapsed:133,p:{...saved.p,x:4.97,y:3.48}});
+  late.act("resume");
+  late.act("event","salvage");
+  assert.notEqual(late.map().search,null);
+  late.advance(5);
+  assert.equal(late.status().night,true);
+  assert.equal(late.saved().salvaged?.[2],undefined);
+  assert.equal(late.status().bag.parts,saved.bag.parts);
+});
+
+test("choosing a crate in your base during unloading keeps the load and the next stop", () => {
+  const first=launch();
+  first.act("resume");
+  const run=first.saved(), gate=first.map().marks.find(mark=>mark.id==="door:clinic");
+  run.day=2;
+  run.base="clinic";
+  run.p={...run.p,x:gate.x,y:gate.y};
+  run.block.cart={place:"street",x:gate.x,y:gate.y,wood:2,pushing:true};
+  const game=launch(undefined,run);
+  game.act("home");
+  game.advance(1);
+  const progress=game.map().search;
+  game.act("event","salvage");
+  game.act("visit","clinic");
+  assert.ok(progress>0);
+  assert.equal(game.map().search,progress);
+  game.relaunch();
+  game.act("resume");
+  waitFor(game,()=>Boolean(game.saved().salvaged?.[2]));
+  assert.equal(game.saved().block.delivered,run.block.delivered+2);
+  assert.equal(game.status().bag.parts,run.bag.parts+1);
+});
 
 test("the mobile controls connect the full campaign and reopen its saved result", () => {
   const game = launch();
@@ -64,6 +204,7 @@ test("the mobile controls connect the full campaign and reopen its saved result"
   function searchRoom() {
     for (let i=0; i<3; i++) {
       const before = status().searched;
+      approachMark(game,"loot:"+i,roomLoot[map().place][i]);
       act("object","loot:"+i);
       waitFor(game, () => status().searched > before);
     }
@@ -93,6 +234,7 @@ test("the mobile controls connect the full campaign and reopen its saved result"
   assert.equal(status().recruited, true);
   searchRoom();
   visit("garage");
+  approachMark(game,"bench",[3.1,1.22]);
   act("object","bench");
   waitFor(game, () => status().prompt === "move");
   act("move");
@@ -125,13 +267,13 @@ test("the mobile controls connect the full campaign and reopen its saved result"
   act("event","keybox");
   waitFor(game, () => status().part === "检修钥匙");
   act("event","damper");
-  waitFor(game, () => status().part === "液压缓冲器");
+  waitFor(game, () => status().part === "缓冲器存放在东街修车铺");
   equip("brace",1);
   game.advance(9);
   assert.equal(detail().brace,"armed");
   guard();
   assert.equal(status().ending,"won");
-  assert.equal(status().watchLabel,"翻看五家三夜记录");
+  assert.equal(status().watchLabel,"翻看五家三轮记录");
   assert.equal(detail().watch.length,3);
   assert.equal(detail().watch.every(night => night.rows.length === 5),true);
   game.relaunch();
@@ -145,7 +287,7 @@ test("a first-night defeat records one night and starts a clean run", () => {
   waitFor(game, () => Boolean(game.status().ending), 43);
   assert.equal(game.status().day,1);
   assert.equal(game.status().survived,0);
-  assert.equal(game.status().watchLabel,"翻看五家一夜记录");
+  assert.equal(game.status().watchLabel,"翻看五家一轮记录");
   assert.deepEqual(game.detail().watch.map(w => w.day),[1]);
   game.act("reset");
   game.act("resume");
@@ -184,8 +326,12 @@ test("walking, atlas travel and new buildings share one continuous surface and c
   act("object", door.id);
   waitFor(game, () => map().place === door.site);
   assert.ok(!map().outdoor && ["home","clinic","garage"].includes(map().template));
+  const layout=map().template;
+  assert.ok(!map().marks.some(m=>m.type==="loot"));
+  approachMark(game,"loot:0",roomLoot[layout][0]);
   act("object", "loot:0");
   waitFor(game, () => status().searched === 1);
+  approachMark(game,"bench",{home:[2.68,1.1],clinic:[2.55,1.25],garage:[3.1,1.22]}[layout]);
   act("object", "bench");
   waitFor(game, () => status().prompt === "move");
   act("move");
@@ -211,6 +357,7 @@ test("walking, atlas travel and new buildings share one continuous surface and c
   assert.equal(detail().current, door.site);
   assert.equal(navigation().home.id,"home");
   assert.deepEqual([navigation().home.x,navigation().home.y],[door.x,door.y]);
+  approachMark(game,"loot:0",roomLoot[layout][0]);
   assert.equal(map().marks.find(m => m.id === "loot:0").empty, true);
   assert.deepEqual(detail().city.tiles.map(t => t.id), start.tiles.map(t => t.id));
   assert.equal(detail().city.tiles.find(t => t.current).id, target.id);
@@ -220,6 +367,7 @@ test("walking, atlas travel and new buildings share one continuous surface and c
   act("visit", "garage");
   waitFor(game, () => map().place === "garage");
   for (let i=0; i<3; i++) {
+    approachMark(game,"loot:"+i,roomLoot.garage[i]);
     act("object", "loot:"+i);
     waitFor(game, () => status().searched === i+2);
   }
@@ -280,7 +428,8 @@ test("legacy district saves restore the player's absolute position and local car
   assert.equal(state.life,77);
   assert.equal(state.place,target.name);
   assert.equal(frame.cart.x,origin.x+4.69);
-  assert.equal(frame.foes[0].x,origin.x+8.64);
+  game.act("save");
+  assert.equal(game.saved().enemies[0].x,origin.x+8.64);
   assert.equal(frame.marks.find(m=>m.id==="bolt-test").x,origin.x+5.9);
   game.relaunch();
   assert.deepEqual(game.map().player,frame.player);
@@ -350,6 +499,26 @@ test("a saved pin returns the player to the same point after loading in a buildi
   act("mapRemove");
   game.relaunch();
   assert.equal(navigation().pins.length,0);
+});
+
+test("suggested map addresses follow the language, and typed names remain literal",()=>{
+  const seed=0x391fa20, game=launch(seed);
+  game.act("resume");game.act("sceneMark","door:clinic");game.act("locationSave","");
+  const start=game.saved(),pin=start.pins[0];
+  assert.equal(pin.autoName,true);
+  delete pin.autoName; // An address saved before automatic names were identified.
+  start.pins.push({...pin,id:"pin-999",autoName:false});
+  const english=launch(seed,start,"en");
+  assert.deepEqual(english.navigation().pins.map(p=>p.name),["Birch Clinic entrance","白桦诊所门口"]);
+  english.act("mapSelect",pin.id);
+  assert.equal(english.navigation().selected.name,"Birch Clinic entrance");
+  english.act("mapPin","Birch Clinic entrance");
+  assert.equal(english.saved().pins[0].autoName,true);
+  const chinese=launch(seed,english.saved(),"zh-Hans");
+  assert.equal(chinese.navigation().pins[0].name,"白桦诊所门口");
+  english.act("mapPin","食品柜");
+  assert.equal(english.navigation().pins[0].name,"食品柜");
+  assert.equal(english.saved().pins[0].autoName,false);
 });
 
 test("building touches and ground holds open their location menu without moving the player", () => {
@@ -471,7 +640,7 @@ test("a loaded cart returns to base through dusk and resumes with its cargo afte
   const preview=navigation();
   assert.ok(preview.seconds>35);
   assert.equal(preview.pushing,true);
-  assert.match(preview.duskMessage,/24 秒，途中会天黑/);
+  assert.match(preview.duskMessage,/24 秒，途中会响警报/);
   assert.equal(preview.homeAction,"回家卸车");
   act("home");
   assert.match(status().routeText,/回家.*旧公寓/);
@@ -486,8 +655,18 @@ test("a loaded cart returns to base through dusk and resumes with its cargo afte
   waitFor(game,()=>map().place==="home",5);
   assert.equal(saved().block.delivered,run.block.delivered+3);
   assert.equal(saved().block.cart.wood,0);
-  assert.equal(saved().part,"carried");
+  assert.equal(saved().part,"stored");
+  assert.equal(saved().partSite,"home");
   assert.equal(saved().routeGoal,undefined);
+  const night=saved().block.history.at(-1);
+  const arrivals=night.nightLoads.filter(load=>load.owner==="player");
+  assert.equal(arrivals.length,1);
+  assert.equal(arrivals[0].carrier,"手推车");
+  assert.equal(arrivals[0].timber,3);
+  assert.equal(arrivals[0].damper,true);
+  assert.equal(night.freight.cart,0);
+  game.relaunch(); act("resume");
+  assert.deepEqual(saved().block.history.at(-1).nightLoads,night.nightLoads);
 });
 
 test("the base door can be a waypoint and unloading keeps its progress across dusk", () => {
@@ -502,7 +681,7 @@ test("the base door can be a waypoint and unloading keeps its progress across du
   const {act,map,navigation,saved,status}=game;
   act("mapOpen");
   act("mapSelect","home");
-  assert.match(navigation().duskMessage,/卸车时会天黑/);
+  assert.match(navigation().duskMessage,/卸车时会响警报/);
   act("mapGo");
   waitFor(game,()=>!status().routeName,2);
   assert.equal(map().place,"street");
@@ -748,7 +927,7 @@ test("quieter driving trades travel time for safer loading at the same warehouse
     act("vehicle","board");
     assert.match(status().drivingMode,/^常速/);
     game.advance(0.4);
-    assert.equal(map().foes[0].sleep,true);
+    act("save");assert.equal(saved().enemies[0].sleep,true);
     if (quiet) {
       act("vehicle","quiet");
       game.relaunch();
@@ -757,7 +936,7 @@ test("quieter driving trades travel time for safer loading at the same warehouse
     }
     act("ground",{x:8.87,y:8.71});
     game.advance(0.15);
-    assert.equal(!!map().foes[0].engineTrace,!quiet);
+    act("save");assert.equal(!!saved().enemies[0].engineTrace,!quiet);
 
     const depot=navigation().depots.find(o=>o.name==="铁轨 10-6货仓备料");
     act("mapSelect",depot.id);
@@ -815,6 +994,364 @@ test("an out-of-fuel sedan retains a damper until the player retrieves it", () =
   assert.equal(navigation().vehicles.find(v=>v.id==="sedan").count,0);
 });
 
+test("the vehicle shortcut resumes through the apartment exit and on the street, or can be cancelled", () => {
+  const seed=2376371943, fresh=launch(seed);
+  fresh.act("resume");
+  const run=fresh.saved(), cargo={wood:1,metal:1,parts:1};
+  run.place="home";
+  Object.assign(run.p,{x:2.76,y:1.44});
+  Object.assign(run.transport.sedan,{x:8.35,y:-27.67,fuel:0,materials:cargo});
+  run.transport.fuel=6;
+  const game=launch(seed,run);
+  game.act("resume");
+  game.act("findVehicle","sedan");
+  assert.equal(game.saved().routeGoal?.serviceId,"sedan");
+  assert.equal(game.map().place,"home");
+  game.relaunch();
+  game.act("resume");
+  waitFor(game,()=>game.map().place==="street");
+  game.advance(1.5);
+  game.act("save");
+  const street=game.saved();
+  assert.equal(street.routeGoal.serviceId,"sedan");
+  game.relaunch();
+  game.act("resume");
+  game.act("mapOpen");
+  assert.equal(game.navigation().selected.serviceId,"sedan");
+  waitFor(game,()=>game.status().prompt==="vehicle");
+  assert.equal(game.detail().vehicle.id,"sedan");
+  assert.deepEqual(game.saved().transport.sedan.materials,cargo);
+  assert.equal(game.saved().routeGoal,undefined);
+
+  const stopped=launch(seed,street);
+  stopped.act("resume");
+  stopped.act("mapStop");
+  stopped.relaunch();
+  stopped.act("resume");
+  stopped.advance(2);
+  assert.deepEqual([stopped.map().player.x,stopped.map().player.y],[street.p.x,street.p.y]);
+  assert.equal(stopped.saved().routeGoal,undefined);
+  assert.equal(stopped.status().routeName,"");
+});
+
+test("driving to another parked vehicle still opens the chosen vehicle and parks the first", () => {
+  const seed=2376371943, fresh=launch(seed);
+  fresh.act("resume");
+  const run=fresh.saved(), truck=run.transport.truck;
+  Object.assign(truck,{driving:true,fuel:4,wood:1});
+  Object.assign(run.p,{x:truck.x,y:truck.y});
+  const game=launch(seed,run);
+  game.act("resume");
+  game.act("findVehicle","sedan");
+  game.advance(.2);
+  game.relaunch();
+  game.act("resume");
+  waitFor(game,()=>game.status().prompt==="vehicle",8);
+  assert.equal(game.detail().vehicle.id,"sedan");
+  assert.equal(game.status().driving,false);
+  assert.equal(game.saved().transport.truck.wood,1);
+});
+
+test("resuming fuel and vehicle routes keeps the sedan cargo parked until unloading at home", () => {
+  function resumeDuringTransfer(game) {
+    waitFor(game,()=>game.map().search!==null);
+    game.advance(.8);
+    const progress=game.map().search;
+    assert.ok(progress>.25 && progress<.75);
+    game.relaunch();
+    game.act("resume");
+    assert.equal(game.map().search,progress);
+  }
+  const seed=2376371943, fresh=launch(seed);
+  fresh.act("resume");
+  const opening=fresh.saved(), sedan=opening.transport.sedan;
+  const cargo={wood:1,metal:1,parts:1}, station=fresh.navigation().stations.find(v=>v.id==="fuel:6:6:station");
+  sedan.materials={...cargo};
+  opening.routeGoal={x:station.x,y:station.y,name:station.name,serviceId:station.id};
+  const onFoot=launch(seed,opening);
+  assert.equal(onFoot.detail().vehicle.id,"sedan","an older save finds the loaded car");
+  onFoot.act("resume");
+  onFoot.advance(.2);
+  onFoot.act("save");
+  onFoot.relaunch();
+  onFoot.act("resume");
+  resumeDuringTransfer(onFoot);
+  assert.equal(onFoot.saved().transport.fuel,0);
+  waitFor(onFoot,()=>onFoot.saved().transport.fuel>0);
+  const atPump=onFoot.saved();
+  assert.equal(atPump.transport.fuelTaken[station.id],atPump.transport.fuel);
+  assert.equal(atPump.routeGoal,undefined);
+  assert.deepEqual(atPump.transport.sedan.materials,cargo);
+  assert.deepEqual([atPump.transport.sedan.x,atPump.transport.sedan.y],[sedan.x,sedan.y]);
+  assert.deepEqual(atPump.sites.home.materials,{});
+  atPump.routeGoal={x:sedan.x,y:sedan.y,name:"小轿车",serviceId:"sedan"};
+  const returning=launch(seed,atPump);
+  returning.act("resume");
+  waitFor(returning,()=>returning.status().prompt==="vehicle");
+  assert.equal(returning.detail().vehicle.id,"sedan");
+  assert.equal(returning.saved().transport.sedan.fuel,0);
+  returning.act("vehicle","refuel");
+  resumeDuringTransfer(returning);
+  assert.equal(returning.saved().transport.sedan.fuel,0);
+  assert.equal(returning.saved().transport.fuel,atPump.transport.fuel);
+  waitFor(returning,()=>returning.saved().transport.sedan.fuel===4);
+  assert.equal(returning.saved().transport.fuel,atPump.transport.fuel-4);
+  returning.act("findVehicle","sedan");
+  returning.act("vehicle","board");
+  returning.act("home");
+  waitFor(returning,()=>returning.status().routeText==="正在门前卸车");
+  returning.advance(.9);
+  returning.act("save");
+  const atGate=returning.saved(), progress=returning.map().search;
+  assert.equal(atGate.routeGoal.vehicleId,"sedan");
+  assert.deepEqual(atGate.transport.sedan.materials,cargo);
+  assert.deepEqual(atGate.sites.home.materials,{});
+  const onFootAtGate=launch(seed,atGate);
+  onFootAtGate.act("resume");
+  onFootAtGate.act("vehicle","park");
+  assert.equal(onFootAtGate.status().driving,false);
+  assert.equal(onFootAtGate.map().search,progress);
+  assert.equal(onFootAtGate.saved().routeGoal.enter,false);
+  onFootAtGate.relaunch();
+  onFootAtGate.act("resume");
+  assert.equal(onFootAtGate.map().search,progress);
+  onFootAtGate.advance(3.2);
+  assert.equal(onFootAtGate.map().place,"street");
+  assert.deepEqual(onFootAtGate.saved().sites.home.materials,cargo);
+  assert.equal(onFootAtGate.saved().block.events.filter(e=>e.kind==="materialDeposit").length,1);
+  const cancelled=launch(seed,atGate);
+  cancelled.act("resume");
+  cancelled.act("mapStop");
+  cancelled.relaunch();
+  cancelled.act("resume");
+  cancelled.advance(3.2);
+  assert.equal(cancelled.map().place,"street");
+  assert.equal(cancelled.map().search,null);
+  assert.deepEqual(cancelled.saved().transport.sedan.materials,cargo);
+  assert.deepEqual(cancelled.saved().sites.home.materials,{});
+  returning.relaunch();
+  returning.act("resume");
+  assert.equal(returning.map().search,progress);
+  waitFor(returning,()=>returning.map().place==="home");
+  assert.deepEqual(returning.saved().sites.home.materials,cargo);
+  assert.deepEqual(returning.saved().transport.sedan.materials,{});
+  assert.equal(returning.saved().block.events.filter(e=>e.kind==="materialDeposit").length,1);
+  returning.relaunch();
+  returning.act("resume");
+  assert.equal(returning.detail().vehicle.id,"sedan","the last vehicle remains selected after unloading");
+});
+
+test("unloading a parked car by hand resumes outside and never credits a different car", () => {
+  const seed=2376372044, fresh=launch(seed);
+  fresh.act("resume");
+  const run=fresh.saved(), gate=fresh.navigation().home, cargo={wood:1,metal:1,parts:1};
+  Object.assign(run.p,{x:gate.x,y:gate.y+.35});
+  Object.assign(run.transport.sedan,{x:gate.x,y:gate.y+.2,materials:cargo});
+  Object.assign(run.transport.truck,{x:gate.x,y:gate.y,wood:3});
+  const game=launch(seed,run);
+  game.act("resume");
+  game.act("findVehicle","sedan");
+  game.act("vehicle","unload");
+  game.advance(1.2);
+  game.act("save");
+  const halfway=game.saved(), progress=game.map().search;
+  assert.equal(halfway.routeGoal?.vehicleId,"sedan");
+  assert.equal(halfway.routeGoal.enter,false);
+  assert.equal(game.status().routeText,"正在门前卸车");
+  assert.deepEqual(halfway.sites.home.materials,{});
+  assert.deepEqual(halfway.transport.sedan.materials,cargo);
+  game.relaunch();
+  game.act("resume");
+  assert.equal(game.map().search,progress);
+  game.advance(1.9);
+  assert.equal(game.map().place,"street");
+  assert.deepEqual(game.saved().sites.home.materials,cargo);
+  assert.deepEqual(game.saved().transport.sedan.materials,{});
+  assert.equal(game.saved().transport.truck.wood,3);
+  game.relaunch();
+  game.act("resume");
+  game.advance(3.2);
+  assert.equal(game.saved().block.events.filter(e=>e.kind==="materialDeposit").length,1);
+
+  const cancelled=launch(seed,halfway);
+  cancelled.act("resume");
+  cancelled.act("mapStop");
+  cancelled.relaunch();
+  cancelled.act("resume");
+  cancelled.advance(3.2);
+  assert.equal(cancelled.map().search,null);
+  assert.deepEqual(cancelled.saved().transport.sedan.materials,cargo);
+  assert.deepEqual(cancelled.saved().sites.home.materials,{});
+
+  const moved=structuredClone(halfway);
+  moved.transport.sedan.y=gate.y+3;
+  const stale=launch(seed,moved);
+  stale.act("resume");
+  stale.advance(3.2);
+  assert.equal(stale.map().search,null);
+  assert.equal(stale.saved().routeGoal,undefined);
+  assert.equal(stale.saved().transport.truck.wood,3);
+  assert.deepEqual(stale.saved().transport.sedan.materials,cargo);
+  assert.deepEqual(stale.saved().sites.home.materials,{});
+});
+
+test("the siren keeps a parked sedan unloading, while defending cancels the saved job", () => {
+  const seed=2376372044, fresh=launch(seed);
+  fresh.act("resume");
+  const run=fresh.saved(), {x,y}=fresh.navigation().home, cargo={wood:1,metal:1,parts:1};
+  run.elapsed=134.2;
+  Object.assign(run.p,{x,y});
+  Object.assign(run.transport.sedan,{x,y,materials:cargo});
+  const game=launch(seed,run);
+  game.act("resume");
+  game.act("findVehicle","sedan");
+  game.act("vehicle","unload");
+  game.advance(1);
+  assert.equal(game.status().night,true);
+  assert.ok(game.map().search>.3);
+  game.act("hold",true);
+  assert.equal(game.map().search,null);
+  assert.match(game.status().text,/挥击打断卸货/);
+  assert.equal(game.saved().routeGoal,undefined);
+
+  const resumed=launch(seed,game.saved());
+  resumed.act("resume");
+  resumed.advance(3.2);
+  assert.deepEqual(resumed.saved().transport.sedan.materials,cargo);
+  assert.deepEqual(resumed.saved().sites.home.materials,{});
+  resumed.act("findVehicle","sedan");
+  resumed.act("vehicle","unload");
+  resumed.advance(3.2);
+  assert.deepEqual(resumed.saved().sites.home.materials,cargo);
+  assert.equal(resumed.saved().block.events.filter(e=>e.kind==="materialDeposit").length,1);
+});
+
+test("the parked sedan's return estimate follows the car, the current base and both fuel supplies", () => {
+  const seed=2376371943, fresh=launch(seed);
+  fresh.act("resume");
+  const opening=fresh.saved(), sedan=opening.transport.sedan;
+  Object.assign(sedan,{x:8.35,y:-27.6671084661,fuel:0,materials:{wood:1,metal:1,parts:1}});
+  opening.transport.fuel=1;
+  const plan=()=>launch(seed,opening).navigation().parkedFuel.find(p=>p.id==="sedan");
+  const first=plan();
+  assert.equal(first.need.toFixed(2),"1.08");
+  assert.equal(first.shortage.toFixed(2),"0.08");
+  assert.equal(first.refillOnRoute,false);
+  assert.equal(first.repair,false);
+  Object.assign(opening.p,{x:sedan.x,y:sedan.y});
+  assert.deepEqual(plan(),first);
+  const atCar=launch(seed,opening);
+  atCar.act("resume");
+  atCar.act("findVehicle","sedan");
+  waitFor(atCar,()=>atCar.status().prompt==="vehicle");
+  atCar.act("vehicle","refuel");
+  waitFor(atCar,()=>atCar.saved().transport.sedan.fuel===1);
+  assert.deepEqual(atCar.navigation().parkedFuel.find(p=>p.id==="sedan"),{...first,tankFuel:1});
+
+  sedan.fuel=1;
+  assert.equal(plan().shortage,0);
+  sedan.fuel=2;
+  assert.equal(plan(),undefined);
+  sedan.fuel=0;
+  opening.base="clinic";
+  assert.notEqual(plan().need.toFixed(2),"1.08");
+  opening.base="home";
+  sedan.condition=.1;
+  assert.equal(plan().repair,true);
+  const gate=fresh.navigation().home;
+  Object.assign(sedan,{x:gate.x,y:gate.y+2,condition:100,fuel:.04});
+  assert.equal(plan(),undefined,"the car can reach the unloading area on the fuel in its tank");
+});
+
+test("the roadside map compares reachable fuel stocks and remembers cans near the stranded car", () => {
+  const seed=2376372044, fresh=launch(seed);
+  fresh.act("resume");
+  const run=fresh.saved(), sedan=run.transport.sedan;
+  Object.assign(sedan,{x:8.35,y:-27.92817,materials:{wood:1,metal:1,parts:1}});
+  Object.assign(run.p,{x:sedan.x,y:sedan.y});
+  const station="fuel:6:2:station", wreck="fuel:6:4:wreck";
+  const choices=game=>game.navigation(true).fuelOptions;
+  const stocked=choices(launch(seed,run));
+  assert.deepEqual(stocked.stops.map(o=>[o.id,o.stock,o.remaining]),[[station,5,0]]);
+  run.transport.fuelTaken[station]=3.92; // 1.08 L reaches the unloading area.
+  assert.deepEqual(choices(launch(seed,run)).stops.map(o=>[o.id,o.remaining]),[[station,0]]);
+
+  run.transport.fuelTaken[station]=4;
+  const low=launch(seed,run);
+  const [enough,nearby]=choices(low).stops;
+  assert.deepEqual([enough.id,enough.stock,enough.remaining,enough.oneStop],[wreck,2,0,true]);
+  assert.equal(nearby.id,station);
+  assert.equal(nearby.remaining.toFixed(2),"0.09");
+  assert.ok(enough.seconds>nearby.seconds);
+  low.act("mapSelect",station);
+  assert.equal(choices(low).afterPickup.toFixed(2),"0.09");
+  assert.deepEqual(choices(low).stops.map(o=>o.id),[wreck]);
+
+  const scarce=structuredClone(run);
+  for (const stop of low.navigation().stations) scarce.transport.fuelTaken[stop.id]=10;
+  for (const mark of low.map().marks.filter(o=>o.id.startsWith("fuel:"))) scarce.transport.fuelTaken[mark.id]=10;
+  scarce.transport.fuelTaken[station]=4;
+  assert.deepEqual(choices(launch(seed,scarce)).stops.map(o=>o.id),[station]);
+  scarce.transport.fuelTaken[station]=5;
+  assert.deepEqual(choices(launch(seed,scarce)).stops,[]);
+
+  // The truck at the same spot needs more fuel than the sedan.
+  Object.assign(run.transport.truck,{x:sedan.x,y:sedan.y,wood:1});
+  const twoCars=launch(seed,run);
+  twoCars.act("mapSelect","truck");
+  twoCars.act("mapSelect",station);
+  assert.ok(choices(twoCars).afterPickup>2);
+  assert.ok(choices(twoCars).stops[0].stock>2);
+
+  const pump=low.navigation().stations.find(o=>o.id===station);
+  Object.assign(run.p,{x:pump.x,y:pump.y});
+  run.transport.fuelTaken[station]=5;
+  run.transport.fuel=1;
+  const atPump=launch(seed,run);
+  atPump.act("mapSelect","sedan");
+  assert.deepEqual(choices(atPump).stops.map(o=>[o.id,o.remaining]),[[wreck,0]]);
+  run.transport.fuel=1.08;
+  const atGateRange=launch(seed,run);
+  atGateRange.act("mapSelect","sedan");
+  assert.equal(choices(atGateRange).needsFuel,false);
+  assert.deepEqual(choices(atGateRange).stops,[]);
+});
+
+test("walking away cancels a saved fill and an empty station cannot repeat a collection", () => {
+  const seed=2376371943, fresh=launch(seed);
+  fresh.act("resume");
+  const run=fresh.saved(), sedan=run.transport.sedan;
+  Object.assign(run.p,{x:sedan.x,y:sedan.y});
+  run.transport.fuel=2;
+  const game=launch(seed,run);
+  game.act("resume");
+  game.act("findVehicle","sedan");
+  game.act("vehicle","refuel");
+  game.advance(.8);
+  game.relaunch();
+  game.act("resume");
+  assert.ok(game.map().search>.25);
+  game.act("ground",{x:sedan.x,y:sedan.y+.4});
+  game.advance(.2);
+  game.relaunch();
+  game.act("resume");
+  game.advance(3);
+  game.act("save");
+  assert.equal(game.saved().fuelWork,undefined);
+  assert.equal(game.saved().transport.sedan.fuel,0);
+  assert.equal(game.saved().transport.fuel,2);
+
+  const station=fresh.navigation().stations.find(v=>v.id==="fuel:6:6:station");
+  Object.assign(run.p,{x:station.x,y:station.y});
+  run.transport.fuelTaken[station.id]=Number(station.stock);
+  run.fuelWork={id:station.id,remaining:.5};
+  const empty=launch(seed,run);
+  empty.act("resume");
+  assert.equal(empty.map().search,null);
+  assert.equal(empty.saved().fuelWork,undefined);
+  assert.equal(empty.saved().transport.fuel,2);
+});
+
 test("warehouse materials use the truck's free slots and pay for a door from the base box", () => {
   const seed=249741, fresh=launch(seed);
   fresh.act("resume");
@@ -831,8 +1368,24 @@ test("warehouse materials use the truck's free slots and pay for a door from the
   };
   board();
   act("mapSelect",depot.id);
-  assert.match(navigation().depotMessage,/本车可装 8 件.*经货仓回家约 8.8 L/);
+  const quote=navigation().depotMessage;
+  assert.match(quote,/本车可装 8 件.*经货仓回家约 8.8 L/);
+  act("mapPin","我的钢材仓");
+  const pin=saved().pins[0];
+  assert.equal(navigation().depotMessage,quote);
+  act("mapSelect",{x:depot.x+.1,y:depot.y});
+  assert.equal(navigation().depotMessage,"");
+  act("mapSelect",pin.id);
+  assert.equal(navigation().depotMessage,quote);
   act("mapGo");
+  // A route saved before the warehouse fix only has the pin coordinates and name.
+  const earlier=saved();
+  delete earlier.routeGoal.depotId;
+  const resumed=launch(seed,earlier);
+  resumed.act("resume");
+  resumed.act("mapOpen");
+  assert.equal(resumed.navigation().selected.name,pin.name);
+  assert.equal(resumed.navigation().depotMessage,quote);
   waitFor(game,()=>!status().routeName);
   act("object",depot.id);
   assert.equal(game.detail().materials.capacity,8);
@@ -848,6 +1401,11 @@ test("warehouse materials use the truck's free slots and pay for a door from the
   game.relaunch();
   act("resume");
   assert.deepEqual(saved().transport.truck.materials,loaded);
+  act("mapSelect",pin.id);
+  const remaining=navigation().depotMessage;
+  act("mapSelect",depot.id);
+  assert.equal(remaining,navigation().depotMessage);
+  assert.ok(remaining && remaining!==quote);
   board();
   act("home");
   waitFor(game,()=>map().place==="home");
@@ -885,4 +1443,39 @@ test("warehouse stock persists when the player carries a two-item bag on foot", 
   waitFor(game,()=>map().place==="home");
   assert.deepEqual(saved().sites.home.materials,{parts:1,metal:1});
   assert.deepEqual(saved().block.materialBag,{});
+});
+
+test("the first apartment stays unlit beyond the work light in both phases and a fitted porch lamp follows the base", () => {
+  const opening=launch(141);
+  opening.act("newCampaign");
+  opening.act("resume");
+  opening.act("visit","home");
+  waitFor(opening,()=>opening.map().place==="home");
+  const frame=opening.map(), roomLamp=frame.lights.find(l=>l.kind==="amber");
+  assert.deepEqual(frame.lights.map(l=>l.kind),["hand","amber"]);
+  assert.equal(frame.lights[0].x,frame.player.x);
+  assert.notEqual(roomLamp.y,frame.player.y);
+  opening.act("night");
+  assert.equal(opening.status().night,true);
+  assert.deepEqual(opening.map().lights,[frame.lights[0],roomLamp]);
+  opening.act("save");
+  const upgraded=opening.saved();
+  upgraded.sites.home.lamp=true;
+  const restored=launch(141,upgraded);
+  restored.act("resume");
+  assert.deepEqual(restored.map().lights.filter(l=>l.kind==="amber").map(l=>l.y),[roomLamp.y,5.08]);
+  assert.equal(restored.status().night,true);
+});
+
+test("resuming an older journal updates its clock language and keeps a player-named pin", () => {
+  const first=launch(142);
+  first.act("resume"); first.act("save");
+  const old=first.saved();
+  old.journal=["第 1 天 · 白昼来临",{day:1,zh:"守过第一夜",en:"Supplies returned"}];
+  old.pins=[{id:"pin-1",name:"白昼来临",x:old.p.x,y:old.p.y,autoName:false}];
+  const restored=launch(142,old);
+  restored.act("resume"); restored.act("save");
+  assert.equal(restored.detail().journal[0],"第 1 轮 · 警报解除");
+  assert.equal(restored.detail().journal[1],"第 1 轮 · 守过第一轮尸潮");
+  assert.equal(restored.saved().pins[0].name,"白昼来临");
 });
