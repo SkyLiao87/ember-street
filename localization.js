@@ -1677,6 +1677,14 @@ L · 备用电瓶	L · Spare battery
 回到街上	Back to the street
 撤到附近空屋	Evacuate to a vacant building
 从本轮搜寻开始时重试	Retry from the start of this cycle
+这个模式的存档无法读取	Could not read this mode’s save
+原存档没有被改动。可以下载旧档，或先在本浏览器保留一份副本，再为这个模式开新局。另一个模式的存档不会被覆盖。	Your old save is unchanged. Download it, or keep a copy in this browser before starting this mode again. The other mode’s save will not be overwritten.
+无法备份旧档，未开启新局。请先下载旧档或检查浏览器的存储空间。	Could not back up the old save, so no new run was started. Download the old save or check your browser’s storage space.
+存档已变化，未开启新局。请返回主界面重新选择。	The save changed. No new run was started. Go back to the title screen and select the mode again.
+新存档写入失败，未开启新局。请检查浏览器的存储空间。	Could not write the new save. No new run was started. Check your browser’s storage space.
+下载旧档	Download old save
+保留副本并开新局	Keep a copy and start a new run
+保持原样并返回	Go back without changes
 轮初存档无法读取，可从主界面重新开局。	The cycle checkpoint is unavailable. You can start a new run from the title screen.
 重新开始这座城市？	Start this city again?
 留在原城续守	Stay in this city

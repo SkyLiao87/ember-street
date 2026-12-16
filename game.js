@@ -21,7 +21,7 @@
   function storedValue(key) { try { return localStorage.getItem(key); } catch { return null; } }
   S.setEdition(storedValue(K+".edition"));
   if (typeof GameText!=="undefined") GameText.setDaylight(S.daylight());
-  const slots = {classic:!!storedValue(K),campaign:!!storedValue(campaignKey)};
+  const slots = {classic:storedValue(K)!==null,campaign:storedValue(campaignKey)!==null};
   let latestDawn = null;
   const activeKey = () => s.campaign ? campaignKey : K;
   const boltTravel = .078;
@@ -59,9 +59,9 @@
     for(const item of data.field?.drops || []) relocate(item);
     data.citySurface=2;
   }
-  function read(key=K) {
+  function read(key=K, raw=storedValue(key)) {
     try {
-      const data = JSON.parse(storedValue(key));
+      const data = JSON.parse(raw);
       if (!data) return null;
       data.citySeed = City.seedValue(data.citySeed);
       data.cityVisits ??= {};
@@ -172,6 +172,7 @@
     watchSound = null;
   const modalParents = [];
   let nativePrompt = "", nativeMessage = "";
+  let recovery = null;
   let fullLog = false;
   try {
     muted = native ? localStorage.getItem(K + ".sound") === "off" : localStorage.getItem(K + ".sound") !== "on";
@@ -3867,6 +3868,60 @@
       '<div class="result-actions"><button class="secondary" data-modal="close">继续准备</button>'+
       '<button class="primary" data-modal="start-watch">'+icon("door")+'落闸守夜</button></div></section>';
   }
+  function recoveryHTML() {
+    const mode=recovery.mode==="campaign" ? "街区重建" : "西岸围城";
+    const changed=recovery.error==="changed";
+    return '<section class="utility-screen"><header class="utility-head"><small class="modal-over">'+mode+'</small>'+
+      '<h2 id="dialogTitle">这个模式的存档无法读取</h2></header>'+
+      (changed ? '<p role="alert">存档已变化，未开启新局。请返回主界面重新选择。</p>' :
+      '<p>原存档没有被改动。可以下载旧档，或先在本浏览器保留一份副本，再为这个模式开新局。另一个模式的存档不会被覆盖。</p>')+
+      (recovery.error==="backup" ? '<p role="alert">无法备份旧档，未开启新局。请先下载旧档或检查浏览器的存储空间。</p>' : '')+
+      (recovery.error==="full" ? '<p role="alert">新存档写入失败，未开启新局。请检查浏览器的存储空间。</p>' : '')+
+      '<div class="result-actions">'+(changed ? '' :
+      '<button class="secondary" data-modal="download-slot">下载旧档</button>'+
+      '<button class="secondary" data-modal="recover-slot">保留副本并开新局</button>')+
+      '<button class="primary" data-modal="close">保持原样并返回</button></div></section>';
+  }
+  function recoveryError(slot,error) {
+    recovery=slot;
+    recovery.error=error;
+    open("saveRecovery");
+  }
+  function recoverSave(start) {
+    if (modalKind!=="saveRecovery" || !recovery) return;
+    const {mode,key,raw,dawn}=recovery;
+    if (!start) {
+      const url=URL.createObjectURL(new Blob([raw],{type:"application/json"}));
+      const link=document.createElement("a");
+      link.href=url; link.download="ember-street-"+mode+"-recovery.json";
+      document.body.append(link); link.click(); link.remove();
+      setTimeout(()=>URL.revokeObjectURL(url),1000);
+      return;
+    }
+    try {
+      // A title screen can stay open while another tab repairs either record.
+      const changed=()=>localStorage.getItem(key)!==raw ||
+        (mode==="campaign" && localStorage.getItem(key+".dawn")!==dawn);
+      if (changed()) return recoveryError(recovery,"changed");
+      if (!recovery.backup) {
+        const prefix=key+".recovery."+Date.now();
+        let backup=prefix, i=0;
+        while (localStorage.getItem(backup)!==null || localStorage.getItem(backup+".dawn")!==null)
+          backup=prefix+"."+(++i);
+        // New campaigns also replace the retry checkpoint. Preserve it separately.
+        localStorage.setItem(backup,raw);
+        if (dawn!==null) localStorage.setItem(backup+".dawn",dawn);
+        recovery.backup=backup;
+      }
+      if (localStorage.getItem(recovery.backup)!==raw ||
+          (dawn!==null && localStorage.getItem(recovery.backup+".dawn")!==dawn))
+        return recoveryError(recovery,"backup");
+      if (changed()) return recoveryError(recovery,"changed");
+    } catch {
+      return recoveryError(recovery,"backup");
+    }
+    reset(mode,recovery);
+  }
   function restartHTML() {
     return '<section class="utility-screen"><header class="utility-head"><small class="modal-over">重开确认</small>'+
       '<h2 id="dialogTitle">'+(s.campaign ? "重新开始这座城市？" : "重新开始这三天？")+'</h2></header><p>重新开局会替换当前的本机存档。</p>'+
@@ -4248,6 +4303,7 @@
     if (kind === "pause") html=pauseHTML();
     if (kind === "watchPrep") html=watchPrepHTML();
     if (kind === "restart") html=restartHTML();
+    if (kind === "saveRecovery") html=recoveryHTML();
     if (kind === "recruit")
       html =
         '<small class="modal-over">SURVIVOR · MEDIC</small><h2 id="dialogTitle">阿岚</h2><p>“诊所后屋是我的家。分我一份罐头吧。你出门搜东西的时候可以叫我看仓，警报一响我得回来守诊所。”</p><button class="primary" data-modal="join" ' +
@@ -4312,6 +4368,7 @@
   }
   function close() {
     if (dialog?.open) dialog.close();
+    recovery=null;
     modalKind = "";
     placeContext=null;
     modalParents.length = 0;
@@ -4360,15 +4417,33 @@
   }
   function loadMode(mode) {
     if (!["classic","campaign"].includes(mode)) return;
-    const run=read(mode==="campaign" ? campaignKey : K);
-    if (run) loadRun(run);
+    const key=mode==="campaign" ? campaignKey : K, raw=storedValue(key);
+    const run=read(key,raw);
+    if (run) { loadRun(run); return; }
+    // Reading a different slot may have changed the world seed before validation failed.
+    S.setCity(s.citySeed);
+    if (!slots[mode]) return;
+    if (native) { toast("这个模式的存档无法读取"); return; }
+    recovery={mode,key,raw,dawn:mode==="campaign" ? storedValue(key+".dawn") : null};
+    if (raw===null) return recoveryError(recovery,"changed");
+    open("saveRecovery");
   }
-  function reset(mode="classic") {
-    const run=S.fresh(City.newSeed());
+  function reset(mode="classic", recovering=null) {
+    const previous=s, run=S.fresh(City.newSeed());
     if (mode==="campaign") { run.campaign=Rebuild.create(); run.started=true; }
     prepareRun(run);
     if (s.campaign) Rebuild.daily(s);
     sleepFoes();
+    if (recovering) {
+      // A small archive can fit even when a whole new run would exceed quota.
+      // The primary write must succeed before replacing the campaign checkpoint.
+      try {
+        localStorage.setItem(recovering.key,JSON.stringify(s));
+      } catch {
+        prepareRun(previous);
+        return recoveryError(recovering,"full");
+      }
+    }
     checkpoint();
     if (native) {
       save();
@@ -4707,7 +4782,7 @@
     if (frontView!=="menu") return;
     if (action==="new" || action==="classic") {
       const mode=action==="new" ? "campaign" : "classic";
-      if (slots[mode] && !!s.campaign!==(mode==="campaign")) loadMode(mode);
+      if (slots[mode] && (!!s.campaign!==(mode==="campaign") || !(s.started || s.ending))) loadMode(mode);
       else if ((s.started || s.ending) && !!s.campaign===(mode==="campaign")) open("restart");
       else reset(mode);
     }
@@ -4799,6 +4874,9 @@
       rail.scrollTop = 0;
       $("craftTab").focus({preventScroll:true});
       return;
+    }
+    if (modalKind==="saveRecovery" && (a==="download-slot" || a==="recover-slot")) {
+      recoverSave(a==="recover-slot"); return;
     }
     if (a === "close") close();
     if (a === "back") dismissModal();
@@ -5181,10 +5259,10 @@
   document.addEventListener("visibilitychange", () => {
     keys.clear();
     last = 0;
-    if (document.hidden && s.started) save();
+    if (document.hidden && !frontView && s.started) save();
   });
   window.addEventListener("pagehide", () => {
-    if (s.started) save();
+    if (!frontView && s.started) save();
   });
   function frame(ts) {
     const dt = last ? Math.max(0, Math.min(0.12, (ts - last) / 1000)) : 0;

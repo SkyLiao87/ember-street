@@ -193,7 +193,7 @@ test("choosing a crate in your base during unloading keeps the load and the next
   assert.equal(game.status().bag.parts,run.bag.parts+1);
 });
 
-test("the mobile controls connect the full campaign and reopen its saved result", () => {
+test("the mobile engine completes the classic three-night mode and reopens its saved result", () => {
   const game = launch();
   const { act, status, map, detail } = game;
   const visit = id => {
