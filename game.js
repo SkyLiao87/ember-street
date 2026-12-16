@@ -2087,7 +2087,7 @@
       metric("food","饱食",v.satiety)+metric("water","水分",v.hydration)+
       metric("basket","膳食种类",v.diet.length+'/3')+metric("mutation","变异",v.mutation+exposure)+'</div>'+
       '<p class="body-rest">据点静养 <b>+'+v.rate+'</b> 体力/分钟 · '+(v.diet.join(" / ") || "最近未进食")+'</p>'+
-      '<small class="body-note">搜寻时在据点站定可恢复体力。饱食、饮水和搭配饮食有助恢复，变异越高恢复越慢。</small>'+
+      '<small class="body-note">搜寻时在据点站定可恢复体力。身体素质高，静养恢复更快。饱食、饮水和搭配饮食也有帮助，变异会拖慢恢复。</small>'+
       '<p id="provisionReceipt" role="status">'+escapeHTML(message)+'</p>'+
       (urgent ? '<div class="urgent-care">'+list(v.tools.filter(r=>r.id==="inject"))+'</div>' : '')+'<h3>随身饮食</h3>'+
       (v.lots.length ? '<div class="body-rows">'+list(v.lots)+'</div>' : '<p>背包里没有食物和水。</p>')+

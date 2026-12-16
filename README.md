@@ -30,6 +30,8 @@ English is selected on first launch. From the title screen or the in-game pause 
 
 In the browser, **First outing** leads you to the West Street timber pile, back home to store the timber, then on to a cabinet and Birch Clinic. Take the outer path to avoid the sleepers. Select **Show all** to see the full log and other locations at any time. After a fatal attack, both result screens show the same recorded hit, time, location and health before the hit, even after reopening the saved run. Old saves without a recorded source say so rather than guessing.
 
+The school cafeteria cabinet can hold a compressed ration: it keeps longer and fills you up, but costs 10 hydration. The grocer’s rear cupboard has sealed dried fruit, a smaller source of produce that keeps longer than fresh fruit. Neither counts as a can for trades. At base you can spend one training slot per cycle on light or full training. Fitness improves recovery at rest; training takes time, fullness and water. See the [survival design comparison](docs/survival-reference.md).
+
 In **Pause → Settings → World edition**, choose **Eternal Night** (the default) or **Daylight**, with bright days and night watches. Both use the same run. In Eternal Night, tap to walk. On the street, drag across the pavement to turn your hand lamp in place. Buildings block the beam. An infected and its overhead marker come into view together when you round the corner and shine the light on it. Indoors, tap a wall to aim. Walk around partitions to find cupboards, timber racks and materials boxes in generated buildings and all four neighbours’ storerooms. Changing editions keeps your position and everything you have taken.
 
 | Input | Action |
@@ -142,6 +144,8 @@ python3 -m http.server 8000 --bind 127.0.0.1
 第一次打开默认英文。在主菜单或局内暂停菜单进入 **Settings → Language → 简体中文**。切换后可以继续当前对局，重新打开时会记住选择。
 
 网页版的**首趟路线**会引导你到西街捆木、回家入仓、搜柜，再去白桦诊所结伴。想避开休眠者，可以沿外侧绕行。随时点**显示全部**查看完整手记和其他地点。受到致命攻击后，失败页和详细结算会显示同一条记录：最后一击、时间、遇袭地点和受击前体力。重开存档也不会变；旧档没记录来源时会明确说明。
+
+学校食堂柜有压缩口粮：耐存放、饱腹强，食用会消耗 10 点水分。杂货店背柜有密封果干，补一点果蔬、比鲜果耐放。两者都不能代替罐头做交易。据点每轮可选一次轻量或完整训练，提高自然恢复所用的身体素质，但会花时间、饱食和水分。另见[生存玩法对标](docs/survival-reference.md)。
 
 在 **暂停 → 游戏设置 → 世界版本** 可以随时切换默认的「永夜版」与原有昼夜交替的「白天版」，两版共用当前进度。永夜里，点地面走动，在街面拖动可原地转灯。建筑会挡住光，绕过街角照到感染者，才能看清它和头顶标记。室内点墙也能转灯。在随机城区的建筑和四位街坊的侧仓里，绕过隔墙，照见柜子、撑木架或备门箱，才会出现对应的操作。切换版本后，人物还在原处，搜到的东西也继续带在身上。
 

@@ -17,10 +17,16 @@ const GameText = (() => {
 体力/分钟	HP/min
 随身饮食	Food & water
 处理与护理	Care & preparation
-搜寻时在据点站定可恢复体力。饱食、饮水和搭配饮食有助恢复，变异越高恢复越慢。	Stand still at base during scavenging to recover. Food, water and a varied diet help. Mutation slows recovery.
+搜寻时在据点站定可恢复体力。身体素质高，静养恢复更快。饱食、饮水和搭配饮食也有帮助，变异会拖慢恢复。	Stand still at base during scavenging to recover. Fitness, food, water and a varied diet speed recovery; mutation slows it.
 背包里没有食物和水。	No food or water in your pack.
 豆肉罐头	Tinned beans & meat
 黑麦面包	Rye bread
+压缩口粮	Compressed ration
+密封果干	Sealed dried fruit
+耐存放	Shelf-stable
+口渴	Thirst
+可补果蔬	Counts as produce
+水分减少	Hydration lost
 纸包熟肉	Wrapped cooked meat
 菜园苹果	Orchard apple
 瓶装水	Bottled water
@@ -50,6 +56,8 @@ const GameText = (() => {
 安装据点炉具	Fit a stove at this base
 屋内安装	Install inside your base
 在据点锻炼	Train at base
+轻量训练	Light training
+完整训练	Full training
 本轮已锻炼	Already trained this cycle
 身体素质已满	Fitness at maximum
 搜寻期间 · 8 秒 · 饱食和水分各需 25，消耗各 6	Scavenge phase · 8 s · Requires 25 fullness and hydration, spends 6 of each
@@ -1856,6 +1864,7 @@ L · 备用电瓶	L · Spare battery
     const translated=key
       .replace(/^(西街木堆|河边木堆) · 余 (\d+)$/,(_,pile,n)=>english.get(pile)+" · "+n+" left")
       .replace(/^把 (\d+) 根撑木运回家$/,(_,n)=>"Bring "+n+" "+(n==="1" ? "timber" : "timbers")+" home")
+      .replace(/饱食和水分各需 (\d+)，消耗各 (\d+)/g,(_,need,cost)=>"Requires "+need+" fullness and hydration; spends "+cost+" of each")
       .replace(/余 (\d+(?:\.\d+)?) 轮/g,(_,n)=>n+" cycle"+(+n===1 ? "" : "s")+" left")
       .replace(/^搬家 (\d+) 次$/,(_,n)=>n==="1" ? "Moved base once" : `Moved base ${n} times`)
       .replace(/^翻看五家([一二三]|\d+)[夜轮]记录$/,(_,n)=>`View five households’ records · ${numerals[n] || n} ${(numerals[n] || +n)===1?"siege":"sieges"}`)

@@ -41,6 +41,38 @@ test("cabinet food keeps its age in the pack, with different best-before dates a
   assert.ok(Survival.view(s).lots.some(r=>r.name.includes("密封完好")));
 });
 
+test("rations and dried fruit keep their shelf life and affect different supplies",()=>{
+  const s=start();
+  const rooms=Array.from(City.make(s.citySeed).rooms.values());
+  const school=rooms.find(b=>b.type==="school"), grocer=rooms.find(b=>b.type==="grocer");
+  for (const b of [school,grocer]) s.sites[b.id]=Street.newSite(b);
+  Survival.initialize(s);
+  const food=s.bag.food;
+  assert.match(Survival.inspect(s,school.id,1),/压缩口粮 · 密封完好/);
+  assert.match(Survival.inspect(s,grocer.id,1),/密封果干 · 密封完好/);
+  Survival.collect(s,school.id,1);
+  Survival.collect(s,grocer.id,1);
+  assert.equal(s.bag.food,food+3,"only the three cans count as trading food");
+  const loaded=JSON.parse(JSON.stringify(s)); Survival.initialize(loaded);
+  assert.equal(item(loaded,"dryRation").until,8);
+  assert.equal(item(loaded,"driedFruit").until,5);
+  const water=loaded.survival.hydration;
+  loaded.survival.satiety=30;
+  loaded.p.hp=68;
+  assert.match(Survival.view(loaded).lots.find(x=>x.name.includes("压缩口粮")).detail,/口渴 \+10/);
+  assert.match(eat(loaded,"dryRation"),/水分减少 10/);
+  assert.equal(loaded.survival.satiety,68);
+  assert.equal(loaded.survival.hydration,water-10);
+  assert.equal(loaded.p.hp,68);
+  assert.match(eat(loaded,"driedFruit"),/密封果干/);
+  assert.equal(loaded.survival.hydration,water-10);
+  assert.deepEqual([...Survival.view(loaded).diet],["谷物","果蔬"]);
+  assert.equal(loaded.bag.food,food+3);
+  s.day=6;
+  assert.match(eat(s,"driedFruit"),/丢弃/);
+  assert.ok(Survival.view(s).lots.some(x=>x.name.includes("压缩口粮") && !x.name.includes("腐坏")));
+});
+
 test("old cans stay spendable for trade, expire once, and never come back on load",()=>{
   const s=start(); Survival.collect(s,"clinic",2);
   assert.equal(s.bag.food,3);
@@ -87,6 +119,25 @@ test("only water can be made fresh again, and the stove stays at the base that i
   assert.equal(dirty.length,1);
   assert.match(dirty[0].name,/瓶装水 ×3 · 污浊/);
   assert.equal(dirty[0].enabled,false);
+});
+
+test("light and full training share a cycle limit and interrupted training costs nothing",()=>{
+  const g=launch(28);g.act("resume");g.act("save");
+  const old=g.saved();old.place=old.base;old.p={x:2.24,y:4.51,hp:72};
+  old.survival.hydration=23;old.survival.satiety=23;
+  const limited=launch(28,old);limited.act("resume");
+  const tools=()=>limited.detail().survival.tools;
+  assert.equal(tools().find(r=>r.id==="train").enabled,false);
+  assert.equal(tools().find(r=>r.id==="train-light").enabled,true);
+  limited.act("provision","train-light");limited.advance(2);
+  limited.act("ground",{x:2.7,y:4.52});limited.advance(4.2);
+  assert.equal(limited.detail().survival.fitness,35);
+  limited.act("provision","train-light");limited.advance(4.2);limited.act("save");
+  assert.equal(limited.detail().survival.fitness,38);
+  assert.equal(limited.saved().survival.trained,1);
+  limited.relaunch();limited.act("resume");
+  assert.ok(tools().filter(r=>r.id.startsWith("train")).every(r=>!r.enabled));
+  assert.ok(limited.saved().survival.hydration<=20);
 });
 
 test("successful bites incubate at game speed and injections stop both active and pending mutation",()=>{
