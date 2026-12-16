@@ -172,6 +172,7 @@
     watchSound = null;
   const modalParents = [];
   let nativePrompt = "", nativeMessage = "";
+  let fullLog = false;
   try {
     muted = native ? localStorage.getItem(K + ".sound") === "off" : localStorage.getItem(K + ".sound") !== "on";
     if (!native && localStorage.getItem(K + ".motion") === "reduce") document.documentElement.dataset.motion = "reduce";
@@ -451,7 +452,7 @@
     }
     return objects[0] && objects[0][0] <= max ? objects[0][1] : null;
   }
-  function go(o) {
+  function go(o, routeOverride) {
     aimingTin = false;
     if (!o || paused || s.ending || (o.id && search?.sourceId === o.id)) return;
     if (o.campaignId==="relay") {
@@ -471,7 +472,7 @@
       interact(o);
       return;
     }
-    const route = S.outdoor(s.place) && o.linenLane ? linenPath(s.p,o) : S.path(s.place,s.p,o);
+    const route = routeOverride || (S.outdoor(s.place) && o.linenLane ? linenPath(s.p,o) : S.path(s.place,s.p,o));
     if (!route.length) {
       cancelWalk(true);
       toast("这条路走不通");
@@ -721,7 +722,8 @@
       const loading = o.pile && s.block.cart?.pushing;
       const total = loading ? 7 : o.type === "shelf" ? 4 : 5;
       startSearch(o.id, total, {blockId:o.id,pile:o.pile,site:s.place});
-      toast(loading ? "正在捆扎装车 · 7 秒，最多两根" : o.type === "shelf" ? "正在从仓架取撑木 · 留意屋主" : "正在捆公共撑木 · 每捆最多两根");
+      if (native || o.pile!=="west" || tab!=="status" || fullLog || openingStep()!=="gather")
+        toast(loading ? "正在捆扎装车 · 7 秒，最多两根" : o.type === "shelf" ? "正在从仓架取撑木 · 留意屋主" : "正在捆公共撑木 · 每捆最多两根");
       return;
     }
     if (o.type === "pickup") {
@@ -1099,7 +1101,7 @@
   }
   const stopRouteLabel=()=>search?.returnGoal ? "取消卸货" : "停止导航";
   function guideLine() {
-    return guideTarget() ? [{x:s.p.x,y:s.p.y},...queuedPath] : [];
+    return guideTarget() || afterWalk?.outerWalk ? [{x:s.p.x,y:s.p.y},...queuedPath] : [];
   }
   function selectMap(value, scale) {
     mapMessage="";
@@ -1567,6 +1569,56 @@
       if (exit) go({...exit,blockTo:id});
     }
   }
+  function firstTimberRun() {
+    return !s.ending && s.day===1 && s.phase==="day" && s.base==="home" &&
+      !s.scavenged && !s.block.delivered && !s.recruited && !s.crafted &&
+      !H.materialCount(s.block.materialBag) && !V.driver(s) && !s.block.cart?.pushing;
+  }
+  // Keep the opening optional. As soon as the player sets out on another errand,
+  // show its real controls, even if the first bundle was never collected.
+  function openingStep() {
+    if (s.ending || s.day!==1 || s.phase!=="day" || s.base!=="home" || s.recruited || s.scavenged>1 ||
+        s.crafted || s.sites.home.queue.length || s.field.patrol.chart || s.campaign?.trip ||
+        V.driver(s) || s.block.cart?.pushing || H.materialCount(s.block.materialBag) || materialPick) return "";
+    const trip=guideTarget();
+    if (trip && trip.id!=="home") return "";
+    if (s.place==="street" && !baseNear() && D(s.p,H.piles.west)>4 && D(s.p,S.gate("clinic"))>2) return "";
+    if (s.place==="street" && s.block.haul) return firstTimberRun() ? "carry" : "";
+    if (!s.scavenged && s.place==="home") return "search";
+    if (s.scavenged && s.bag.food && H.lanAtClinic(s) && ["street","clinic","home"].includes(s.place)) return "meet";
+    if (s.place!=="street" || !firstTimberRun() || !s.block.piles.west) return "";
+    return "gather";
+  }
+  function openingTarget(step,objects) {
+    if (step==="carry") return "door:home";
+    if (step==="gather") return "pile-west";
+    if (step==="search") return objects.find(o=>o.type==="loot" && !o.empty)?.id;
+    if (step==="meet") return s.place==="clinic" ? "npc" : s.place==="home" ? "exit" : "door:clinic";
+  }
+  function openingAction(step) {
+    if (paused || !step || step!==openingStep() || search || queuedPath.length) return;
+    if (step==="meet" && s.place!=="clinic") { visitBuilding("clinic"); return; }
+    if (step!=="search" && step!=="meet") return;
+    const visible=sceneObjects();
+    const id=openingTarget(step,visible);
+    const mark=id && visible.find(o=>o.id===id);
+    if (mark) { go(mark); return; }
+    // Approach a familiar part of the room. The lamp must reveal the object before a second tap can use it.
+    const spot=S.objects(s).find(o=>step==="search" ? o.type==="loot" && !o.empty : o.type==="npc");
+    if (spot) go({x:spot.x,y:spot.y});
+  }
+  function offerOuterWalk() {
+    return firstTimberRun() && s.place==="street" && !s.block.haul && s.block.piles.west>0 &&
+      baseNear() && !search && !queuedPath.length && !scavengingTarget();
+  }
+  function walkOuterStreet() {
+    if (paused || !offerOuterWalk()) return;
+    const pile=sceneObjects().find(o=>o.id==="pile-west");
+    const corner={x:S.gate("home").x,y:pile.y};
+    const out=S.path(s.place,s.p,corner), across=S.path(s.place,corner,pile);
+    if (!out.length || !across.length) { toast("这条路走不通"); return; }
+    go({...pile,outerWalk:true},out.concat(across));
+  }
   function cartLoaded() {
     const cart=s.block.cart;
     return !!(cart?.pushing && (cart.wood || s.part==="cart" || s.campaign && Rebuild.parcelSlots(cart)));
@@ -1660,7 +1712,7 @@
       rival.cd = Math.max(0, rival.cd - dt);
       if (D(rival, s.p) > 0.63) pursue(rival, s.p, dt, true);
       else if (!rival.cd) {
-        hurt(6, rival);
+        hurt(6, rival, "porter", resident?.id);
         rival.cd = 1.65;
         if (s.ending) return;
       }
@@ -2279,23 +2331,29 @@
       renderUI();
     }
   }
-  function hurt(n, origin, bitten=false) {
-    if (hurtCD > 0) return;
+  const hitNames = { bite:"感染者咬伤", runner:"快袭感染者咬伤", slam:"重躯砸击", porter:"搬运工追击" };
+  function hurt(n, origin, kind, resident) {
+    if (hurtCD > 0 || s.ending) return;
     if (s.campaign?.gateShift?.working) endGateShift("danger");
     hurtCD = 0.78;
-    if (bitten) {
+    if (kind==="bite") {
+      if (origin.fast) kind="runner";
       const first=!s.survival.exposure;
       Survival.bite(s);
       if (first) { toast("被咬伤了 · 变异正在累积，去药柜找抑变针剂"); log("被感染者咬伤"); }
     }
     if (search?.provision) search=null;
-    s.p.hp = Math.max(0, s.p.hp - n);
+    const before = s.p.hp;
+    s.p.hp = Math.max(0, before - n);
     combatCue("hurt", { ...s.p, place: s.place }, 0.48, {
-      word: "−" + n, color: "#9a3e2c", ...impactDirection(origin || s.p, s.p),
+      word: hitNames[kind]+" −"+n, color: "#9a3e2c", ...impactDirection(origin, s.p),
     });
     playWatch("hurt", 0.62);
     if (s.p.hp <= 0 && s.campaign && H.rescue(s)) { toast("街坊扶你站了起来"); save(); }
-    else if (s.p.hp <= 0) finish("hurt");
+    else if (s.p.hp <= 0) {
+      s.lastHit = {kind, resident, damage:n, before:Math.ceil(before)};
+      finish("hurt");
+    }
     else useFieldKit();
   }
   function pursue(e, target, dt, replan, speed = e.speed) {
@@ -2380,7 +2438,7 @@
       }
       if (impact) {
         playNearby({ ...impact, place: s.place }, braced ? "braceSlam" : "slam", braced ? 0.85 : 0.98);
-        if (D(s.p, impact) <= S.heavyAttack.radius) hurt(S.heavyAttack.bodyDamage, impact);
+        if (D(s.p, impact) <= S.heavyAttack.radius) hurt(S.heavyAttack.bodyDamage, impact, "slam");
       }
       if (!site.core && !s.ending) loseShelter();
       if (!s.ending) toast(braced ? "门撑卸压 · " + (damage ? "门板只损 "+damage+" 点" : "门板无损") + "，现在反击" : "重躯收招 · 现在反击");
@@ -2425,7 +2483,7 @@
       if (e.relayOwner) {
         const gate=H.entrance(e.relayOwner);
         if (D(e,gate)>.14) pursue(e,gate,dt,false);
-        if (e.place===s.place && D(e,s.p)<.64 && !e.cd) { hurt(6,e, true); e.cd=1.05; }
+        if (e.place===s.place && D(e,s.p)<.64 && !e.cd) { hurt(6,e,"bite"); e.cd=1.05; }
         continue;
       }
       if (e.day) {
@@ -2460,7 +2518,7 @@
         if (e.sleep) continue;
         if (d < 0.58) {
           if (!e.cd) {
-            hurt(5, e, true);
+            hurt(5, e, "bite");
             e.cd = 1.7;
           }
         } else if (d < 3.8) pursue(e, s.p, dt, true);
@@ -2489,7 +2547,7 @@
           }
         }
         if (s.place === approach && D(e, s.p) < 0.64 && !e.cd) {
-          hurt(6, e, true);
+          hurt(6, e, "bite");
           e.cd = 1.05;
         }
         if (d <= 0.36 && site.hp > 0 && !e.cd) {
@@ -2510,7 +2568,7 @@
         if (d > 0.64) {
           pursue(e, target, dt, true);
         } else if (!e.cd) {
-          if (s.place === e.place) hurt(7, e, true);
+          if (s.place === e.place) hurt(7, e, "bite");
           site.core = Math.max(0, site.core - 3);
           e.cd = 1.15;
           if (!site.core && !s.ending) loseShelter();
@@ -2664,6 +2722,7 @@
       save();
     }
     dayCrew(dt);
+    if (s.ending) return;
     if (s.campaign) {
       Rebuild.tick(s,dt);
       if(s.campaign.gateShift?.working) reportGateShift(Rebuild.workShift(s,dt));
@@ -2785,7 +2844,17 @@
     }
     const tile=S.currentDistrict(s);
     if (!tile.hub) return ["搜寻"+tile.name,"进屋搜物资，也可在工作台迁入。警报响前记得留出走回据点的时间。"];
-    if (!s.scavenged) return ["为这轮备下撑木", "点街上的木堆搜集，或趁屋主走远进侧门取货。把撑木带回自己家，柜子里的材料可用于制造。"];
+    if (!s.scavenged && s.place===s.base)
+      return ["搜一处柜子", S.darkHall(s) ? "走近柜子，用手灯照亮后点它搜寻。" : "点柜子走过去搜寻，带回的材料可用于制造。"];
+    if (firstTimberRun() && s.place==="street" && s.block.piles.west) {
+      if (search?.pile==="west") return ["正在捆西街撑木","捆好后回旧公寓，每根能挡一次撞门。"];
+      if (afterWalk?.id==="pile-west") return [afterWalk.outerWalk ? "沿外侧绕行中" : "正走向西街木堆","到达后自动捆扎，移动可中断。"];
+      if (offerOuterWalk()) return ["去西街捆撑木","点木堆走近路，或绕远一点避开休眠者。"];
+      return ["去西街捆撑木","点西街木堆捆扎，带回旧公寓挡门。"];
+    }
+    if (!s.scavenged && !s.block.delivered) return ["为这轮备下撑木", "点街上的木堆搜集，或趁屋主走远进侧门取货。把撑木带回自己家，柜子里的材料可用于制造。"];
+    if (!s.recruited && !s.bag.food) return ["先找到一份罐头","搜食物柜，留一份罐头给阿岚。"];
+    if (!s.recruited && !H.lanAtClinic(s)) return ["阿岚外出了","先搜物资或加固门板，等她回诊所再去找她。"];
     if (!s.recruited) return ["到诊所寻找阿岚", "带一份罐头去白桦诊所，她在家时可以结成守望队。"];
     if (!s.crafted && !s.sites[s.base].queue.length)
       return ["准备这轮的防线", "回到据点，在工作台制作门板或守夜灯。"];
@@ -2861,22 +2930,64 @@
     }
     return '<section class="block patrol-kit">'+rows+'</section>';
   }
+  function openingHTML(step, target) {
+    const b=s.block;
+    const alert=Object.values(b.people).find(a=>a.mode==="taking" || a.mode==="prowling");
+    const stages=[
+      ["gather","捆木","timber",b.haul || b.delivered],
+      ["carry","入仓","home",b.delivered],
+      ["search","搜柜","search",s.scavenged],
+      ["meet","结伴","person",false]
+    ];
+    const choice='<button class="log-choice" data-log-choice aria-expanded="'+fullLog+'">'+
+      (fullLog ? "收起详情" : "显示全部")+'</button>';
+    if (fullLog) return choice;
+    let [title,hint]=target, action="";
+    if (search?.index!=null) {
+      title="正在搜柜"; hint="进度环走满后收好物资，移动会中断。";
+    } else if (queuedPath.length && step!=="gather") {
+      title=step==="carry" && guideTarget()?.id==="home" ? "正在回旧公寓" : "正在前往";
+      hint="沿虚线前进，点别处可改道。";
+    } else if (step==="carry") {
+      hint="点「回旧公寓入仓」，进门就能存好撑木。";
+    } else if (step==="search") {
+      const cabinet=sceneObjects().find(o=>o.type==="loot" && !o.empty);
+      hint=cabinet ? "点亮起的柜子，走近后自动搜寻。" : "先走进起居室，手灯照到柜子才能搜寻。";
+      action=cabinet ? cabinet.label : "走进起居室";
+    } else if (step==="meet") {
+      const inside=s.place==="clinic", visible=inside && sceneObjects().some(o=>o.type==="npc");
+      hint=inside ? "与阿岚交谈，分享一份罐头就能结伴。" : "带一份罐头去白桦诊所，邀请阿岚一起守夜。";
+      action=inside ? visible ? "与阿岚交谈" : "走进诊室" : "前往白桦诊所";
+    }
+    const button=offerOuterWalk() ? '<button class="small-act" data-outer-walk>'+icon("timber")+'沿外侧绕行</button>' :
+      action && !search ? '<button class="small-act" data-opening="'+step+'">'+icon("arrow")+escapeHTML(action)+'</button>' : "";
+    return '<section class="first-route"><header><strong>首趟路线</strong>'+choice+'</header>'+
+      '<ol>'+stages.map(([id,name,symbol,done])=>'<li'+(step===id?' aria-current="step"':done?' class="done"':'')+'>'+
+        '<span>'+icon(done?"check":symbol)+'</span>'+name+'</li>').join("")+'</ol>'+
+      '<div class="objective"><strong>'+escapeHTML(title)+'</strong><p>'+escapeHTML(hint)+'</p>'+button+'</div>'+
+      '<dl class="trip-counts"><div><dt>体力</dt><dd>'+Math.ceil(s.p.hp)+'</dd></div><div><dt>手上</dt><dd>'+b.haul+
+      ' / 3</dd></div><div><dt>仓内</dt><dd>'+s.sites.home.stock+'</dd></div></dl>'+
+      (alert ? '<p class="stock-alert">'+escapeHTML(H.nameOf(s,alert.id))+(alert.mode==="taking"?"正在翻你的仓":"正靠近你家")+'</p>' : "")+'</section>';
+  }
   function statusHTML() {
     const site = s.sites[s.base],
       target = objective(),
       hp = Math.ceil(s.p.hp),
       night = s.phase === "night";
+    const step=openingStep();
+    if (step && !fullLog) return openingHTML(step,target);
     const car=V.driver(s) || selectedVehicle(), transport=s.transport;
     const obj =
-      '<section class="block"><div class="objective"><small>' +
+      '<section class="block">'+(step ? openingHTML(step,target) : "")+'<div class="objective"><small>' +
       (night ? "守夜任务" : "本轮行动") +
       "</small><strong>" +
       target[0] +
       "</strong><p>" +
       target[1] +
-      '</p></div>'+(s.part==="stored" && s.partSite===s.base && baseNear() && !s.ending ?
-        '<button class="small-act" data-open-gear="brace">'+icon("brace")+' 查看门撑配方</button>' : '')+
-      '<button class="vehicle-strip" data-vehicle="open" data-car="'+car.id+'">'+icon(car.id)+
+      '</p>'+(offerOuterWalk() ? '<button class="small-act" data-outer-walk>'+icon("timber")+' 沿外侧绕行</button>' : '')+
+      '</div>'+(s.part==="stored" && s.partSite===s.base && baseNear() && !s.ending ?
+        '<button class="small-act" data-open-gear="brace">'+icon("brace")+' 查看门撑配方</button>' : '')+'</section>';
+    const transportPanel='<section class="block"><button class="vehicle-strip" data-vehicle="open" data-car="'+car.id+'">'+icon(car.id)+
       '<span><strong>'+V.spec(car).name+'</strong><small>'+(car.driving ? "驾驶中" : car.ready ? "油箱 "+V.liters(car.fuel)+" L" : "东街修车铺外 · 缺电瓶")+
       (V.used(car) ? " · 载货 "+V.used(car)+"/"+V.spec(car).capacity : "")+
       '</small></span>'+icon("arrow")+'</button>'+radioStatusHTML()+"</section>";
@@ -2968,7 +3079,8 @@
     const chapter=s.campaign ? '<section class="block city-project-entry"><button class="vehicle-strip" data-show-projects>'+icon("journal")+
       '<span><strong>街区重建手记</strong><small>'+escapeHTML(Rebuild.view(s).lights)+'</small></span>'+icon("arrow")+'</button>'+
       (s.phase==="night" && s.sites[s.base].hp<=0 ? '<button class="primary" data-evacuate>撤到附近空屋</button>' : '')+'</section>' : "";
-    return chapter + obj + patrolHTML() + find + ledger + refuge + bag + team;
+    if (step || firstTimberRun()) return obj + ledger + refuge + bag + team + chapter + patrolHTML() + transportPanel + find;
+    return chapter + obj + transportPanel + patrolHTML() + find + ledger + refuge + bag + team;
   }
   const familyIds = Object.keys(Gear.families);
   const costText = cost => Object.entries(cost).map(([k,n]) => S.resources[k].name + " ×" + n).join("、");
@@ -3274,9 +3386,12 @@
       haulAction=distance<=V.range(car) ? "返程中 · 距门口约 "+Math.ceil(distance/V.speed(car))+" 秒" : "正在驾车返程";
     } else if (parkedUnload || (car && V.used(car) && V.unloadNear(s,car))) haulAction="卸入据点";
     else if (needsUnload) haulAction=car ? "驾车回家" : "回家卸车";
+    else if (firstTimberRun() && s.block.haul && s.place==="street") haulAction="回旧公寓入仓";
     const carryingHome = (s.block.haul || H.materialCount(s.block.materialBag) || s.aid.panels || s.part === "carried" || needsUnload) && s.place !== s.base;
     const sideDoor = !car && !n && !dayAttack && o?.type === "side";
-    const actionLabel = sideDoor ? (H.away(s.block.people[o.resident]) ? "进入侧仓" : "查看侧门") : o?.label;
+    const moreTimber = o?.type==="pile" && !o.empty && firstTimberRun() && s.block.haul && H.woodRoom(s);
+    const actionLabel = sideDoor ? (H.away(s.block.people[o.resident]) ? "进入侧仓" : "查看侧门") :
+      moreTimber ? "再捆撑木" : o?.label;
     $("mainAction").title = sideDoor && !s.ending ? GameText.text(o.label) : "";
     button(
       $("mainAction"),
@@ -3300,7 +3415,7 @@
         : baseNear()
           ? "提前落闸"
           : "返回当前据点"),
-      unloading ? "clock" : needsUnload || parkedUnload ? "home" : n ? (baseNear() ? "tools" : "home") : baseNear() ? "door" : "home",
+      unloading ? "clock" : haulAction ? "home" : n ? (baseNear() ? "tools" : "home") : baseNear() ? "door" : "home",
     );
     if (s.ending) {
       button($("mainAction"), "查看生存记录", "journal");
@@ -3323,13 +3438,16 @@
   const streetSignOffsets=[];
   for (let y=-3;y<=3;y++) for (let x=-3;x<=3;x++) streetSignOffsets.push({x:x*30,y:y*30});
   streetSignOffsets.sort((a,b)=>Math.hypot(a.x,a.y)-Math.hypot(b.x,b.y) || a.y-b.y || Math.abs(a.x)-Math.abs(b.x));
-  function spaceStreetMarkers(markers, projection, call) {
-    const claimed=[], guide=guideTarget();
-    const labelRange=desktopPointer.matches ? (s.phase==="night" ? 2.8 : 4.5) : Infinity;
+  let mapObstacles=[];
+  function spaceSceneMarkers(markers, projection, call) {
+    const claimed=mapObstacles.slice(), guide=guideTarget();
+    const indoors=!S.outdoor(s.place);
+    const labelRange=s.phase==="night" ? 2.8 : 4.5;
     for (const actor of [s.p,...S.visibleFoes(s)]) {
       if (D(s.p,actor)>5) continue;
       const p=projection.screen(actor.x,actor.y);
-      claimed.push({box:{x:p.x,w:Math.max(46,45*projection.scale),bottom:p.y+6,h:Math.max(46,65*projection.scale)}});
+      const height=actor===s.p && search ? 38*projection.scale+32 : 46;
+      claimed.push({box:{x:p.x,w:Math.max(46,45*projection.scale),bottom:p.y+6,h:Math.max(height,65*projection.scale)}});
     }
     if (call) {
       const door=H.entrance(call.owner);
@@ -3352,25 +3470,36 @@
     markers.sort((a,b)=>a.distance-b.distance);
     const nearest=markers.find(m=>!m.object.empty && m.distance<=1.25);
     for (const m of markers) {
-      m.priority=call && m.object.campaignId==="relay" ? 4 : guide && D(m.object,guide)<.5 ? 3 :
+      m.priority=call && m.object.campaignId==="relay" ? 4 : m.el.classList.contains("targeted") || guide && D(m.object,guide)<.5 ? 3 :
         !call && nearest===m ? 2 : m.object.site===s.base ? 1 : 0;
     }
     markers.sort((a,b)=>b.priority-a.priority || a.distance-b.distance);
     for (const m of markers) {
-      m.box=m.priority ? findRoom(m,true) : null;
+      m.box=m.priority || indoors ? findRoom(m,true) : null;
       m.full=!!m.box;
-      m.box ??= findRoom(m,false) || {x:m.point.x,bottom:m.point.y,w:26,h:26};
+      m.box ??= findRoom(m,false);
+      // A distant icon can return as the camera moves. Never stack it on a nearer action.
+      if (!m.box && !m.priority && m.distance>1.25) {
+        m.el.style.visibility="hidden";
+        continue;
+      }
+      m.box ??= {x:m.point.x,bottom:m.point.y,w:26,h:26};
       claimed.push(m);
     }
     for (const m of markers) {
+      if (!m.box) continue;
       if (!m.full && !call && m.distance<=labelRange) {
         const full={...m.box,w:m.el.labelWidth,h:m.el.labelHeight};
         if (hasRoom(full,m)) {m.box=full;m.full=true;}
       }
-      const dx=m.point.x-m.box.x, dy=m.point.y+9-m.box.bottom;
+      // Draw the leader only outside its label, even when the label sits below the object.
+      const dx=m.point.x-m.box.x, dy=m.point.y+9-m.box.bottom+m.box.h/2;
+      const length=Math.hypot(dx,dy);
+      const edge=length/Math.max(1,2*Math.abs(dx)/m.box.w,2*Math.abs(dy)/m.box.h);
       m.el.style.left=m.box.x+"px";
       m.el.style.top=m.box.bottom+"px";
-      m.el.style.setProperty("--sign-stem",Math.hypot(dx,dy)+"px");
+      m.el.style.setProperty("--sign-stem",length+"px");
+      m.el.style.setProperty("--sign-edge",edge+"px");
       m.el.style.setProperty("--sign-angle",Math.atan2(-dx,dy)+"rad");
       m.el.classList.toggle("compact",!m.full);
     }
@@ -3382,8 +3511,7 @@
       D(s.p,H.entrance(relay.owner))<9 ? relay : null;
     const pr = Art.projection,
       os = sceneObjects(),
-      sig = [s.place, s.phase, s.base, innerWidth<=690, !!call,s.recruited, H.onPost(s), os.map((o) => o.id+"="+o.label + (o.empty ? "-" : "") + (o.resident && H.away(s.block.people[o.resident]) ? "+" : "")).join("|")].join(":");
-    const arrange = S.outdoor(s.place) && (desktopPointer.matches || s.phase==="day" || !!call);
+      sig = [s.place, s.phase, s.base, pr.w, pr.h, !!call,s.recruited, H.onPost(s), os.map((o) => o.id+"="+o.label + (o.empty ? "-" : "") + (o.resident && H.away(s.block.people[o.resident]) ? "+" : "")).join("|")].join(":");
     const layer = $("markers"), visible = [];
     if (sig !== lastMarker) {
       lastMarker = sig;
@@ -3457,15 +3585,33 @@
         el.setAttribute("aria-label", el.title);
       }
       for (const el of previous.values()) el.remove();
-      if (arrange) for (const el of layer.children) {
+      for (const el of layer.children) {
         el.labelWidth = el.offsetWidth;
         el.labelHeight = el.offsetHeight;
       }
+      const viewport=$("viewport"), rect=viewport.getBoundingClientRect();
+      mapObstacles=Array.from(viewport.querySelectorAll(".map-heading,.compass,.map-foot"),el=>{
+        const r=el.getBoundingClientRect();
+        return {box:{x:r.left-rect.left+r.width/2,w:r.width,bottom:r.bottom-rect.top,h:r.height}};
+      });
     }
+    const step=openingStep(), compact=step && tab==="status" && !fullLog;
+    const destination=guideTarget()?.id==="home" ? "door:home" : afterWalk?.id;
+    const selected=search?.sourceId || destination || (!queuedPath.length && openingTarget(step,os));
     const mobile = pr.w < 560;
     const defendedDoor = s.phase === "night" ? S.gate(s.base) : null;
     for (const o of os) {
       const el=markerButtons.get(o.id);
+      el.classList.toggle("targeted",o.id===selected);
+      el.classList.toggle("approaching",o.id===destination);
+      el.classList.toggle("working",search?.sourceId===o.id);
+      if (search?.sourceId===o.id) el.style.setProperty("--done",Math.round(100*(1-search.remaining/search.total))+"%");
+      else el.style.removeProperty("--done");
+      if (compact && o.id!==selected && o.id!=="door:home" && o.id!=="door:clinic" &&
+          o.type!=="exit" && o.type!=="loot" && o.type!=="npc" && D(s.p,o)>1.25) {
+        el.style.visibility="hidden";
+        continue;
+      }
       let q;
       if (o.type === "door") {
         q = pr.screen(o.x,o.y,0.89);
@@ -3485,15 +3631,14 @@
       if (o.lift) q.y -= o.lift;
       if (mobile && o.type==="materials" && o.owner) q.y -= 18;
       if (o.type === "bolt") q.y += 34;
-      if (!arrange) { el.style.left=q.x+"px"; el.style.top=q.y+"px"; }
       el.style.visibility =
         (o.type==="door" && o.site!==s.base && D(o,s.p)>13) ||
         q.x < (mobile ? 12 : 0) || q.x > pr.w - (mobile ? 12 : 0) || q.y < 16 || q.y > pr.h - 18
           ? "hidden"
           : "visible";
-      if (arrange && el.style.visibility==="visible" && el.labelWidth) visible.push({el,object:o,point:q});
+      if (el.style.visibility==="visible" && el.labelWidth) visible.push({el,object:o,point:q});
     }
-    if (arrange) spaceStreetMarkers(visible,pr,call);
+    spaceSceneMarkers(visible,pr,call);
   }
   function watchRows(watch) {
     return Object.entries(watch.gates).map(([id,g]) => {
@@ -3667,9 +3812,10 @@
       choice("gameLanguage","en","English",GameText.language()==="en")+choice("gameLanguage","zh-Hans","简体中文",GameText.language()==="zh-Hans")+'</div></fieldset>'+
       '<fieldset class="settings-row"><legend>'+icon("lamp")+'世界版本</legend><div class="settings-choices">'+
       choice("gameEdition","evernight","永夜版",!S.daylight())+choice("gameEdition","daylight","白天版",S.daylight())+'</div></fieldset>'+
-      '<fieldset class="settings-row"><legend>'+icon("sound")+'声音</legend>'+
-      '<p id="soundHelp">控制街区音效与守夜提示音。</p><div class="settings-choices" aria-describedby="soundHelp">'+
-      choice("gameSound","on","开启",!muted)+choice("gameSound","off","停用音效",muted)+'</div></fieldset>'+
+      '<fieldset class="settings-row"><legend id="soundName">'+icon("sound")+'声音</legend>'+
+      '<div class="sound-line"><span id="soundHelp">控制街区音效与守夜提示音。</span>'+
+      '<button type="button" role="switch" id="gameSound" aria-checked="'+(!muted)+'" aria-labelledby="soundName" aria-describedby="soundHelp">'+
+      (muted?"关":"开")+'</button></div></fieldset>'+
       '<fieldset class="settings-row"><legend>'+icon("lamp")+'画面动效</legend>'+
       '<p id="motionHelp">可缩短开场，减少转场和战斗画面的动态效果。</p><div class="settings-choices" aria-describedby="motionHelp">'+
       choice("gameMotion","system","跟随系统",!reduce)+choice("gameMotion","reduce","减少动效",reduce)+'</div>'+
@@ -3737,6 +3883,31 @@
       '<section class="credit-item">'+icon("sound")+'<div><h3>守夜拟音</h3><p>使用 rubberduck 与 qubodup 的 CC0 声音素材。</p></div></section>'+
       '<button class="primary" data-modal="back">'+modalBackLabel()+'</button></section>';
   }
+  function lastHitReport() {
+    const hit=s.lastHit;
+    if (s.ending!=="hurt" || !hit || !Object.hasOwn(hitNames,hit.kind) ||
+        !Number.isFinite(hit.damage) || !Number.isFinite(hit.before)) return null;
+    let location, tip;
+    if (S.outdoor(s.place)) {
+      const tile=S.currentDistrict(s);
+      const pile=tile.hub && Object.values(H.piles).find(p=>D(s.p,p)<1.5);
+      location=pile ? pile.name : !tile.hub ? tile.name : s.p.x<5 ? "西街" : s.p.x<10 ? "诊所门前" : "东街";
+    } else location=s.place==="annex" ? H.homes[s.block.inside].room : S.building(s.place).name;
+    if (hit.kind==="slam") tip="重躯抬臂时退出警戒圈，落砸后再靠近。";
+    else if (hit.kind==="porter") tip="截货后尽快进屋，搬运工会停止追赶。";
+    else if (s.phase==="night") tip=S.outdoor(s.place) ? "提前回到门内，隔着门板守住入口。" : "守门时尽早修门，别让感染者冲进屋。";
+    else if (location===H.piles.west.name && s.day===1 && s.base==="home") tip="从旧公寓沿外侧绕到木堆，捆好就回家入仓。";
+    else tip=s.block.haul ? "扛着撑木走得慢。绕开休眠者，进屋就能甩开追击。" : "绕开休眠者，惊醒它们后可以进屋躲避。";
+    const who=hit.kind==="porter" && Object.hasOwn(H.homes,hit.resident) ? " · "+H.nameOf(s,hit.resident) : "";
+    return {source:hitNames[hit.kind]+who+" −"+hit.damage, location, health:"体力 "+hit.before+" → 0", tip};
+  }
+  function lastHitHTML(includeTime=false) {
+    const hit=lastHitReport();
+    if (!hit) return "";
+    const time=includeTime ? streetClock(s.day,s.phase,s.elapsed)+" · " : "";
+    return '<div class="last-hit"><strong>最后一击 · '+escapeHTML(hit.source)+'</strong>'+
+      '<span>'+time+escapeHTML(hit.location)+' · '+hit.health+'</span><p>'+hit.tip+'</p></div>';
+  }
   function gameOverHTML() {
     const night=s.phase==="night";
     const date=dayName(s.day)+" · "+(night ? "尸潮" : "搜寻");
@@ -3745,7 +3916,7 @@
     return '<article class="gameover-screen"><div class="gameover-art" aria-hidden="true"><img src="'+$("breachArt").getAttribute("src")+'" alt=""></div>'+
       '<div class="gameover-copy"><span class="gameover-kicker">'+icon("door")+'GAME OVER</span>'+
       '<h2 id="dialogTitle">'+title+'</h2><p class="gameover-when">'+date+' · '+streetClock(s.day,s.phase,s.elapsed)+'</p>'+
-      '<p class="gameover-reason">'+story+'</p><dl class="gameover-facts"><div><dt>最后的据点</dt><dd>'+S.building(s.base).name+
+      (lastHitHTML() || '<p class="gameover-reason">'+story+'</p>')+'<dl class="gameover-facts"><div><dt>最后的据点</dt><dd>'+S.building(s.base).name+
       '</dd></div><div><dt>已守过</dt><dd>'+s.survived+' 轮尸潮</dd></div></dl>'+
       '<div class="result-actions">'+(s.campaign ? '<button class="primary" data-campaign="retry">从本轮搜寻开始时重试' : '<button class="primary" data-modal="fresh">再试一次')+icon("arrow")+'</button>'+
       '<button class="secondary" data-modal="settlement">查看本局结算</button></div>'+
@@ -3787,7 +3958,7 @@
     return '<section class="settlement-screen"><header class="settlement-head"><div><small class="modal-over">'+place+'</small>'+
       '<h2 id="dialogTitle">本局结算</h2></div><span class="settlement-outcome '+(won?"has-won":"has-lost")+'">'+
       icon(won?"flag":"door")+(won?"生还":s.ending==="hurt"?"体力耗尽":"防线失守")+'</span></header>'+
-      '<dl class="settlement-stats">'+stats.map(([label,value])=>'<div><dt>'+label+'</dt><dd>'+value+'</dd></div>').join("")+'</dl>'+
+      lastHitHTML(true)+'<dl class="settlement-stats">'+stats.map(([label,value])=>'<div><dt>'+label+'</dt><dd>'+value+'</dd></div>').join("")+'</dl>'+
       '<div class="settlement-meters">'+meters.map(([label,value,max])=>'<div><span>'+label+' <b>'+value+' / '+max+'</b></span>'+
         '<progress aria-label="'+label+'" value="'+value+'" max="'+max+'"></progress></div>').join("")+'</div>'+
       (watch.length ? '<table class="watch-table settlement-watches"><caption>据点守望记录</caption><thead><tr><th>轮次</th><th>据点</th><th>门耐久</th><th>撑木挡击</th></tr></thead><tbody>'+
@@ -4123,7 +4294,8 @@
     }
     GameText.setHTML($("dialogContent"), html);
     dialog.dataset.view=kind;
-    $("closeDialog").hidden = kind === "ending" || kind === "gameover";
+    $("closeDialog").hidden = kind === "ending" || kind === "gameover" ||
+      !!$("dialogContent").querySelector('[data-modal="back"],[data-modal="close"]');
     const title=$("dialogTitle");
     title.tabIndex=-1;
     if (!dialog.open) dialog.showModal();
@@ -4143,11 +4315,14 @@
   function dismissModal() {
     if (modalKind === "ending" || modalKind === "gameover") return;
     const previous = modalParents.pop();
-    if (previous) open(previous);
-    else close();
+    if (!previous) { close(); return; }
+    const child=modalKind;
+    open(previous);
+    $("dialogContent").querySelector('[data-modal="'+child+'"]')?.focus();
   }
   function prepareRun(run) {
     close();
+    fullLog=false;
     s = run;
     S.setCity(s.citySeed);
     H.initialize(s);
@@ -4198,10 +4373,6 @@
     save();
     renderUI(true);
     showFront("intro");
-  }
-  function frontSoundLabel() {
-    GameText.setText($("frontSound"), muted ? "声音关闭" : "声音开启");
-    $("frontSound").setAttribute("aria-pressed",String(!muted));
   }
   function applyWebEdition() {
     document.documentElement.dataset.edition=S.daylight() ? "daylight" : "evernight";
@@ -4284,7 +4455,6 @@
       fresh.classList.toggle("front-secondary",hasRun);
       button(fresh,slots.campaign && !s.campaign ? "继续重建战役" : "开始重建战役","arrow");
       button($("frontClassic"),slots.classic && (s.campaign || !hasRun) ? "续玩西岸围城" : "西岸围城","door");
-      frontSoundLabel();
       (hasRun ? current : fresh).focus({preventScroll:true});
     }
     if (view==="intro") {
@@ -4304,7 +4474,11 @@
       localStorage.setItem(K+".sound",muted ? "off" : "on");
     } catch {}
     play(410,0.1);
-    frontSoundLabel();
+    const toggle=$("gameSound");
+    if (toggle) {
+      toggle.setAttribute("aria-checked",String(!muted));
+      GameText.setText(toggle,muted ? "关" : "开");
+    }
     renderUI();
   }
   function toggleSound() { setSound(muted); }
@@ -4380,13 +4554,13 @@
           driving:!!car,vehicleOil:car ? V.liters(car.fuel) : "0.0",
           vehicleCargo:car ? V.used(car)+"/"+V.spec(car).capacity : "",
           quietDriving:car?.quiet===true,drivingMode:car ? V.drivingMode(car) : "",
-          goal, tip, text:toastUntil > time ? nativeMessage : "", prompt:modalKind || nativePrompt || (materialPick ? "materials" : ""),
+          goal, tip, outerWalk:offerOuterWalk(), text:toastUntil > time ? nativeMessage : "", prompt:modalKind || nativePrompt || (materialPick ? "materials" : ""),
           baseNear:baseNear(), needsDoor:needsDoor(), bows:s.field.bow, bolts:s.field.bolts,
           tins:s.field.tins, aiming:aimingTin, wraps:s.field.wraps, queued:site.queue.length,
           bag:s.bag, timber:s.block.haul, part:partLabel[s.part] || "", sound:!muted,
           watchLabel:watchRecordLabel(), watched:count, survived:s.survived, defeated:s.foeCount,
           searched:s.scavenged, crafted:s.crafted, moves:s.moves, recruited:s.recruited,
-          reason:s.ending === "hurt" ? "体力耗尽" : s.ending === "won" ? "生还" : "防线失守",
+          reason:s.ending === "hurt" ? "体力耗尽" : s.ending === "won" ? "生还" : "防线失守", lastHit:lastHitReport(),
         });
       },
       details() {
@@ -4479,6 +4653,7 @@
           case "event": visitEvent(arg); break;
           case "block": visitBlock(arg); break;
           case "home": goHome(); break;
+          case "outerWalk": walkOuterStreet(); break;
           case "night": beginNight(); break;
           case "craft": craft(arg); break;
           case "upgrade": if (Gear.families[arg]) orderGrade(arg,extra); break;
@@ -4536,9 +4711,9 @@
     }
     if (action==="help") open("help");
     if (action==="settings") open("settings");
-    if (action==="sound") toggleSound();
   });
   $("dialogContent").addEventListener("click", (e) => {
+    if (e.target.closest("#gameSound")) { toggleSound(); return; }
     const project=e.target.closest("[data-campaign]");
     const provision=e.target.closest("[data-provision]");
     if (provision) { useProvisions(provision.dataset.provision); return; }
@@ -4638,7 +4813,6 @@
   $("dialogContent").addEventListener("change", (e) => {
     if (e.target.name === "gameEdition") setEdition(e.target.value);
     if (e.target.name === "gameLanguage") setLanguage(e.target.value);
-    if (e.target.name === "gameSound") setSound(e.target.value === "on");
     if (e.target.name === "gameMotion") {
       const mode = e.target.value === "reduce" ? "reduce" : "system";
       document.documentElement.dataset.motion = mode;
@@ -4666,6 +4840,20 @@
   };
   $("wrapAction").onclick = () => bandage(s.field.wraps.findIndex(n => n>0)+1);
   rail.onclick = (e) => {
+    if (e.target.closest("[data-log-choice]")) {
+      fullLog=!fullLog;
+      renderUI(true);
+      rail.scrollTop=0;
+      rail.querySelector("[data-log-choice]")?.focus({preventScroll:true});
+      return;
+    }
+    const opening=e.target.closest("[data-opening],[data-outer-walk]");
+    if (opening) {
+      if (opening.dataset.opening) openingAction(opening.dataset.opening);
+      else walkOuterStreet();
+      renderUI();
+      return;
+    }
     if (e.target.closest("[data-wear-covers]")) { wearShoeCovers(); return; }
     if (e.target.closest("[data-patrol-map]")) {
       if (!s.field.patrol.chart && s.place!=="home") visitBuilding("home");
@@ -4815,6 +5003,7 @@
   $("boltAction").onclick = () => go(nearestBolts());
   $("nightAction").onclick = () => {
     if (search?.returnGoal) return;
+    if (firstTimberRun() && s.block.haul && s.place==="street") { goHome(); return; }
     if (returnCargo() && s.place!==s.base) { goHome(); return; }
     const parked=desktopPointer.matches && !V.driver(s) && loadedCarAtGate();
     if (parked) { startGateUnload(parked,false); return; }
@@ -4830,7 +5019,10 @@
   };
   $("markers").onclick = (e) => {
     const el = e.target.closest("[data-obj]");
-    if (el) touchSceneMark(el.dataset.obj);
+    if (el) {
+      touchSceneMark(el.dataset.obj);
+      renderUI();
+    }
   };
   let scenePress=null;
   function endScenePress() {
@@ -5013,7 +5205,8 @@
       fx,
       aimPoint: aimingTin ? alleyCorner()?.drain || S.tossPoint(s.p,s.place) : null,
       destination: queuedPath.at(-1),
-      guide:guideLine(),guideLane:guideTarget()?.linenLane,
+      guide:!V.driver(s) && s.phase==="day" && queuedPath.length ? [s.p,...queuedPath] : guideLine(),
+      guideLane:guideTarget()?.linenLane,
       search: search ? { percent: 1 - search.remaining / search.total } : null,
     });
     markerList();

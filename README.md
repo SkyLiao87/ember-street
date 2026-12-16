@@ -28,6 +28,8 @@ python3 build_offline.py ember-street.html
 
 English is selected on first launch. From the title screen or the in-game pause menu, open **Settings → Language** to switch between **English** and **简体中文**. Changing language keeps your current run, and your choice is saved locally.
 
+In the browser, **First outing** leads you to the West Street timber pile, back home to store the timber, then on to a cabinet and Birch Clinic. Take the outer path to avoid the sleepers. Select **Show all** to see the full log and other locations at any time. After a fatal attack, the results show the last hit, its location and the health you had left before it landed.
+
 In **Pause → Settings → World edition**, choose **Eternal Night** (the default) or **Daylight**, with bright days and night watches. Both use the same run. In Eternal Night, tap to walk. On the street, drag across the pavement to turn your hand lamp in place. Buildings block the beam. An infected and its overhead marker come into view together when you round the corner and shine the light on it. Indoors, tap a wall to aim. Walk around partitions to find cupboards, timber racks and materials boxes in generated buildings and all four neighbours’ storerooms. Changing editions keeps your position and everything you have taken.
 
 | Input | Action |
@@ -138,6 +140,8 @@ python3 -m http.server 8000 --bind 127.0.0.1
 ### 切换语言与操作
 
 第一次打开默认英文。在主菜单或局内暂停菜单进入 **Settings → Language → 简体中文**。切换后可以继续当前对局，重新打开时会记住选择。
+
+网页版的**首趟路线**会引导你到西街捆木、回家入仓、搜柜，再去白桦诊所结伴。想避开休眠者，可以沿外侧绕行。随时点**显示全部**查看完整手记和其他地点。受到致命攻击后，失败页会显示最后一击、遇袭地点和受击前的体力。
 
 在 **暂停 → 游戏设置 → 世界版本** 可以随时切换默认的「永夜版」与原有昼夜交替的「白天版」，两版共用当前进度。永夜里，点地面走动，在街面拖动可原地转灯。建筑会挡住光，绕过街角照到感染者，才能看清它和头顶标记。室内点墙也能转灯。在随机城区的建筑和四位街坊的侧仓里，绕过隔墙，照见柜子、撑木架或备门箱，才会出现对应的操作。切换版本后，人物还在原处，搜到的东西也继续带在身上。
 

@@ -339,6 +339,11 @@ struct GateCall: Decodable, Equatable {
 }
 
 struct WatchStatus: Decodable, Equatable {
+    struct LastHit: Decodable, Equatable {
+        let source, location, health, tip: String
+    }
+    var lastHit: LastHit?
+    var outerWalk: Bool?
     var day = 1
     var night = false
     var alive = false

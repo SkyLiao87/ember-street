@@ -16,8 +16,22 @@ test("English is the default and Chinese returns the original campaign copy", ()
   assert.equal(copies.setLanguage("fr"), "en");
 });
 
+test("first outing controls explain the next step in both languages", () => {
+  const copies=gameText();
+  const controls=["首趟路线","显示全部","收起详情","走进起居室","搜索抽屉","先找到一份罐头","阿岚外出了","与阿岚交谈"];
+  assert.deepEqual(controls.map(t=>copies.text(t)),["First outing","Show all","Show less","Enter the living room","Search drawer","Find canned food","Lan is away","Talk to Lan"]);
+  copies.setLanguage("zh-Hans");
+  assert.deepEqual(controls.map(t=>copies.text(t)),controls);
+});
+
 test("localized notices retain live names, counts and the route forecast", () => {
   const copies = gameText();
+  assert.equal(copies.text("最后一击 · 感染者咬伤 −5"),"Last hit · Walker bite −5");
+  assert.equal(copies.text("西街木堆 · 体力 5 → 0"),"West Street timber pile · Health 5 → 0");
+  assert.equal(copies.text("西街木堆 · 余 15"),"West Street timber pile · 15 left");
+  assert.equal(copies.text("返回失败页"),"Back to Game Over");
+  assert.equal(copies.text("把 2 根撑木运回家"),"Bring 2 timbers home");
+  assert.equal(copies.text("最后一击 · 搬运工追击 · 阿渡 −6"),"Last hit · Porter attack · Du −6");
   assert.equal(copies.text("第 3 轮 · 货车惊动了 2 只感染者"), "Cycle 3 · Truck woke 2 infected");
   assert.equal(copies.text("驾车约 9 秒"), "Drive · About 9 s");
   assert.equal(copies.text("步行约 6 秒 · 先出门"), "Walk · About 6 s · Exit the building first");

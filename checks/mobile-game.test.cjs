@@ -280,6 +280,100 @@ test("the mobile controls connect the full campaign and reopen its saved result"
   assert.equal(status().ending,"won");
 });
 
+test("the West Street shortcut and outer path lead to different risks for the same bundle", () => {
+  const game=launch(777);
+  game.act("resume");
+  assert.ok(game.status().outerWalk);
+  game.act("sceneMark","pile-west");
+  waitFor(game,()=>game.status().timber===2);
+  assert.ok(game.status().life<100);
+  assert.equal(game.status().lastHit,null);
+  waitFor(game,()=>!!game.status().ending,35);
+  const {clock,lastHit}=game.status();
+  assert.equal(clock,"10:50");
+  assert.equal(lastHit.source,"感染者咬伤 −5");
+  assert.equal(lastHit.location,"西街木堆");
+  assert.equal(lastHit.health,"体力 5 → 0");
+  assert.match(lastHit.tip,/沿外侧/);
+  game.relaunch();
+  assert.deepEqual(game.status().lastHit,lastHit);
+  const legacy=game.saved();
+  delete legacy.lastHit;
+  assert.equal(launch(777,legacy).status().lastHit,null);
+  for (const mode of ["reset","newCampaign"]) {
+    game.act(mode);game.act("resume");
+    assert.equal(game.status().lastHit,null);
+    game.act("outerWalk");
+    assert.equal(game.map().route.length,3);
+    waitFor(game,()=>game.status().timber===2);
+    game.act("home");
+    waitFor(game,()=>game.map().place==="home");
+    assert.equal(game.status().life,100);
+    assert.equal(game.saved().block.delivered,2);
+    assert.equal(game.status().goal,"搜一处柜子");
+  }
+});
+
+test("the first outing only sends the player to Lan when she can join", () => {
+  const game=launch(72);
+  game.act("resume");
+  const run=game.saved();
+  run.scavenged=1;
+  run.sites.home.looted[0]=true;
+  const goal=()=>launch(72,run).status().goal;
+  assert.equal(goal(),"到诊所寻找阿岚");
+  run.bag.food=0;
+  assert.equal(goal(),"先找到一份罐头");
+  run.bag.food=1;
+  run.block.people.lan.mode="going";
+  assert.equal(goal(),"阿岚外出了");
+  run.block.people.lan.mode="home";
+  assert.equal(goal(),"到诊所寻找阿岚");
+});
+
+test("only fatal hits survive rescue, including overkill, the Brute and a named porter", () => {
+  const g=launch(777);
+  g.act("resume");
+  const street=g.saved();
+  street.day=2;
+  street.p.hp=4;
+  Object.assign(street.delivery,{status:"seized",chaseUntil:12,pursuers:[
+    {resident:"du",x:street.p.x,y:street.p.y,place:"street",cd:0}
+  ]});
+  const chase=launch(777,street);
+  chase.act("resume");chase.advance(.1);
+  assert.equal(chase.status().lastHit.source,"搬运工追击 · 阿渡 −6");
+  assert.equal(chase.status().lastHit.health,"体力 4 → 0");
+  assert.equal(chase.status().exposure,0);
+
+  g.act("newCampaign");g.act("object","pile-west");
+  waitFor(g,()=>g.status().ending==="hurt",40);
+  assert.ok(g.status().lastHit);
+  g.relaunch();g.act("campaign","retry");
+  assert.equal(g.status().ending,null);
+  assert.equal(g.status().lastHit,null);
+  g.act("night");
+  for (const kind of ["runner","slam","rescue"]) {
+    const run=g.saved();
+    run.p.hp=4;
+    if (kind==="rescue") run.block.people.man.trust=2;
+    const slam=kind==="slam";
+    run.enemies=[{...run.enemies[0],x:run.p.x,y:run.p.y,cd:0,elite:slam,fast:!slam,windup:slam ? .01 : 0}];
+    const watch=launch(777,run);
+    watch.act("resume");watch.advance(.1);
+    if (kind==="rescue") {
+      assert.equal(watch.status().life,22);
+      assert.equal(watch.status().lastHit,null);
+      assert.equal(watch.saved().lastHit,undefined);
+    } else {
+      assert.equal(watch.status().lastHit.source,slam ? "重躯砸击 −18" : "快袭感染者咬伤 −6");
+      assert.equal(watch.status().exposure>0,!slam);
+      watch.relaunch();
+      assert.equal(watch.status().ending,"hurt");
+    }
+  }
+});
+
 test("a first-night defeat records one night and starts a clean run", () => {
   const game = launch();
   game.act("resume");

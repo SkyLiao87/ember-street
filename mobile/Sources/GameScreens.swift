@@ -285,6 +285,13 @@ private struct PlayHUD: View {
                             .foregroundStyle(s.alert.isEmpty ? StreetInk.ink : StreetInk.hazard)
                             .accessibilityIdentifier("watch_objective")
                     }
+                    if s.outerWalk == true {
+                        Button { game.act("outerWalk") } label: {
+                            Label(streetText("沿外侧绕行"),systemImage:"arrow.triangle.turn.up.right.diamond")
+                                .font(.system(size:13,weight:.semibold)).foregroundStyle(tint)
+                                .frame(minHeight:44)
+                        }.buttonStyle(.plain).accessibilityIdentifier("outer_walk")
+                    }
                     if s.driving {
                         HStack(spacing:10) {
                             Label(s.vehicleOil+" L",systemImage:gameSymbol("fuel"))
@@ -494,10 +501,17 @@ private struct EndingScreen: View {
                         .accessibilityAddTraits(.isHeader)
                         .accessibilityIdentifier("ending_title")
                     StreetRule(tint:tint)
-                    streetCaption(won ? (s.mode == .campaign ? (s.outcomeStory ?? s.outcomeText ?? "") : s.recruited ? "撞门声终于停了。街对面，阿岚用手遮着灯，向你招了招。" : "撞门声终于停了。你拨开门闩，街上只剩自己提灯的光。") :
-                         (s.ending == "hurt" ? "体力已经耗尽。街口的追击声渐渐远去。" : "\(s.base)的最后一道防线倒下了。"))
-                        .font(.system(size:14)).foregroundStyle(StreetInk.muted)
-                        .fixedSize(horizontal:false,vertical:true)
+                    if let hit = s.lastHit {
+                        streetCaption("最后一击 · "+hit.source).font(.system(size:16,weight:.bold)).foregroundStyle(tint)
+                        streetCaption(s.clock+" · "+hit.location+" · "+hit.health).font(tabular(13))
+                        streetCaption(hit.tip).font(.system(size:14)).foregroundStyle(StreetInk.muted)
+                            .fixedSize(horizontal:false,vertical:true)
+                    } else {
+                        streetCaption(won ? (s.mode == .campaign ? (s.outcomeStory ?? s.outcomeText ?? "") : s.recruited ? "撞门声终于停了。街对面，阿岚用手遮着灯，向你招了招。" : "撞门声终于停了。你拨开门闩，街上只剩自己提灯的光。") :
+                             (s.ending == "hurt" ? "体力已经耗尽。街口的追击声渐渐远去。" : "\(s.base)的最后一道防线倒下了。"))
+                            .font(.system(size:14)).foregroundStyle(StreetInk.muted)
+                            .fixedSize(horizontal:false,vertical:true)
+                    }
                     NightPips(completed:s.survived,day:s.day,night:!won,total:s.nightCount)
                     if s.mode == .campaign {
                         StreetButton(title:won ? streetCopy("留在城里续守","Stay in the city") : streetCopy("回到本轮搜寻开始时","Retry from the start of this cycle"),
@@ -543,7 +557,13 @@ private struct ResultsScreen: View {
                         .background(FieldPlate(cut:6).stroke(tint.opacity(0.62)))
                         .foregroundStyle(tint)
                 }
-                StreetRule(tint:tint)
+                if let hit = s.lastHit {
+                    streetCaption("最后一击 · "+hit.source+"   /   "+s.clock+" · "+hit.location+" · "+hit.health)
+                        .font(.system(size:14,weight:.semibold)).foregroundStyle(tint)
+                        .lineLimit(2).minimumScaleFactor(0.85).frame(maxWidth:.infinity,alignment:.leading)
+                } else {
+                    StreetRule(tint:tint)
+                }
                 HStack(spacing:8) {
                     stat("扛过的尸潮",nightProgressText(s.survived,total:s.nightCount),"shield.fill",tint)
                     stat("击退感染者","\(s.defeated)","burst",tint)

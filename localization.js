@@ -1440,6 +1440,61 @@ Apache 2.0 许可证	Apache 2.0 License
 这次守夜结束了	The watch is over
 这次生存结束了	Your run is over
 你的体力耗尽了。	You ran out of health.
+最后一击	Last hit
+从旧公寓沿外侧绕到木堆，捆好就回家入仓。	Take the outer path from the Old Apartments. Head home as soon as the bundle is tied.
+搜一处柜子	Search a cabinet
+走近柜子，用手灯照亮后点它搜寻。	Walk up to a cabinet. Light it with your lamp, then tap it to search.
+点柜子走过去搜寻，带回的材料可用于制造。	Tap a cabinet to search it for crafting supplies.
+正在捆西街撑木	Bundling timber
+捆好后回旧公寓，每根能挡一次撞门。	Head back to the Old Apartments when ready. Each timber blocks one hit.
+沿外侧绕行中	Taking the outer path
+正走向西街木堆	Heading to the timber pile
+到达后自动捆扎，移动可中断。	Bundling starts when you arrive. Move to cancel.
+去西街捆撑木	Gather timber
+点木堆走近路，或绕远一点避开休眠者。	Tap the pile for a shortcut, or go around the sleepers.
+点西街木堆捆扎，带回旧公寓挡门。	Tap the West Street pile. Bring the timber home to brace the door.
+沿外侧绕行	Take the outer path
+回旧公寓入仓	Store at home
+再捆撑木	Gather more
+首趟路线	First outing
+开	On
+关	Off
+捆木	Gather
+入仓	Store
+搜柜	Search
+结伴	Team up
+显示全部	Show all
+收起详情	Show less
+正在搜柜	Searching
+进度环走满后收好物资，移动会中断。	Wait for the ring to fill. Move to cancel.
+正在回旧公寓	Heading home
+正在前往	On the way
+沿虚线前进，点别处可改道。	Follow the dotted path. Tap elsewhere to change course.
+点「回旧公寓入仓」，进门就能存好撑木。	Tap “Store at home” to bring the timber inside.
+点亮起的柜子，走近后自动搜寻。	Tap a lit cabinet to walk over and search it.
+先走进起居室，手灯照到柜子才能搜寻。	Walk into the living room to light up a cabinet.
+走进起居室	Enter the living room
+先找到一份罐头	Find canned food
+搜食物柜，留一份罐头给阿岚。	Check the food cabinets. Save one can for Lan.
+阿岚外出了	Lan is away
+先搜物资或加固门板，等她回诊所再去找她。	Collect supplies or reinforce the door until Lan returns.
+与阿岚交谈，分享一份罐头就能结伴。	Talk to Lan and share one can to team up.
+带一份罐头去白桦诊所，邀请阿岚一起守夜。	Take a can to Birch Clinic and ask Lan to join you.
+与阿岚交谈	Talk to Lan
+走进诊室	Enter the exam room
+搜索抽屉	Search drawer
+搜索储物柜	Search cabinet
+搜索旧衣柜	Search wardrobe
+感染者咬伤	Walker bite
+快袭感染者咬伤	Runner bite
+重躯砸击	Brute slam
+搬运工追击	Porter attack
+重躯抬臂时退出警戒圈，落砸后再靠近。	Step out of the ring when the Brute raises its arms. Move back in after the slam.
+截货后尽快进屋，搬运工会停止追赶。	After taking the cargo, duck inside a building to lose the porters.
+提前回到门内，隔着门板守住入口。	Get inside early and defend from behind the door.
+守门时尽早修门，别让感染者冲进屋。	Repair the door early to keep the infected outside.
+扛着撑木走得慢。绕开休眠者，进屋就能甩开追击。	Timber slows you down. Give sleepers a wide berth and head indoors to break pursuit.
+绕开休眠者，惊醒它们后可以进屋躲避。	Keep clear of sleepers. If they wake up, take cover indoors.
 感染者突破了据点最后的防线。	The infected broke through the base's last defense.
 最后的据点	Last base
 已守过	Survived
@@ -1475,6 +1530,12 @@ Apache 2.0 许可证	Apache 2.0 License
 暂停菜单	Pause menu
 结局	Ending
 失败页	Game over
+返回失败页	Back to Game Over
+返回暂停菜单	Back to pause
+返回生存指南	Back to guide
+返回游戏设置	Back to settings
+返回结算	Back to results
+返回游戏	Resume game
 主界面	Main menu
 游戏	Game
 返回	Back
@@ -1792,6 +1853,8 @@ L · 备用电瓶	L · Spare battery
     if (english.has(key)) return english.get(key);
     if (englishCache.has(key)) return englishCache.get(key);
     const translated=key
+      .replace(/^(西街木堆|河边木堆) · 余 (\d+)$/,(_,pile,n)=>english.get(pile)+" · "+n+" left")
+      .replace(/^把 (\d+) 根撑木运回家$/,(_,n)=>"Bring "+n+" "+(n==="1" ? "timber" : "timbers")+" home")
       .replace(/余 (\d+(?:\.\d+)?) 轮/g,(_,n)=>n+" cycle"+(+n===1 ? "" : "s")+" left")
       .replace(/^搬家 (\d+) 次$/,(_,n)=>n==="1" ? "Moved base once" : `Moved base ${n} times`)
       .replace(/^翻看五家([一二三]|\d+)[夜轮]记录$/,(_,n)=>`View five households’ records · ${numerals[n] || n} ${(numerals[n] || +n)===1?"siege":"sieges"}`)

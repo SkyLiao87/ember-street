@@ -5,7 +5,11 @@ button:focus-visible, canvas:focus-visible { outline: rgb(202, 121, 67) solid 3p
 .mast { background: rgb(38, 58, 50); }
 .iconbtn:hover { background: rgba(255, 255, 255, 0.09); }
 .viewport { background: rgb(239, 238, 222); }
-.map-heading { text-shadow: rgb(244, 241, 223) 0px 1px 3px; }
+.map-heading { isolation: isolate; text-shadow: rgb(244, 241, 223) 0px 1px 3px; }
+body:not(.night) .map-heading::before {
+  content: ""; position: absolute; z-index: -1; inset: -18px -14px -9px -24px;
+  background: #f4f1dfee; filter: blur(10px);
+}
 .map-kicker { color: rgb(105, 120, 100); }
 .submap { color: rgb(102, 110, 96); }
 .compass { border: 1px solid rgba(137, 146, 131, 0.48); }

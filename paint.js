@@ -1306,8 +1306,8 @@ const Art = (() => {
     sync(w, h, place, zoom = 1, focus = null, seed = 0, now = 0) {
       interior = !Street.outdoor(place);
       const small = w < 560,
-        bw = interior ? 984 : 1740,
-        bh = interior ? 577 : 1030;
+        bw = interior ? 984 : 1100,
+        bh = interior ? 577 : 660;
       const scale = Math.max(0.10,Math.min((w - (small ? 8 : 26)) / bw, (h - (small ? 42 : 67)) / bh) * zoom);
       const baseX = 143, baseY = 132;
       let centerX = baseX,
@@ -1448,7 +1448,10 @@ const Art = (() => {
       return {cvs,x,y,w,h};
     }
     const art=City.art(tile,tile.hub ? Object.values(Households.homes) : [],Street.daylight());
-    const layer={terrain:raster(art.terrain),scenery:art.scenery.map(({faces,...item})=>({...item,...raster(faces)}))};
+    // Depth is measured at the object's feet in tile units, not at the bitmap's pixel origin.
+    const layer={terrain:raster(art.terrain),scenery:art.scenery.map(({faces,x,y,site})=>({
+      anchor:{x,y},site,...raster(faces)
+    }))};
     cityLayers.set(key,layer);
     if (cityLayers.size>36) cityLayers.delete(cityLayers.keys().next().value);
     return layer;
@@ -1467,7 +1470,7 @@ const Art = (() => {
       const layer=cityBitmaps(t,s.citySeed,night), base=layer.terrain;
       ctx.drawImage(base.cvs,x+base.x,y+base.y,base.w,base.h);
       for(const item of layer.scenery) props.push({
-        p:City.point(t,item), scenery:item, x:x+item.x, y:y+item.y,
+        p:City.point(t,item.anchor), scenery:item, x:x+item.x, y:y+item.y,
       });
     }
     return props;
@@ -1557,6 +1560,9 @@ const Art = (() => {
     }
     return {x,y,scale};
   }
+  function heroScale() {
+    return Math.max(interior ? 1.16 : 1, Math.min(1.8, .68 / projection.scale));
+  }
   function actor(p, type, t, move = false, dir = 1, elite = false, pose, gear) {
     const [a, b] = P(p.x, p.y),
       runner = type === "foe" && p.fast,
@@ -1564,7 +1570,8 @@ const Art = (() => {
       step = move ? Math.sin(t * (runner ? 14 : 10) + p.x) * (runner ? 3 : 2.2) : 0;
     ctx.save();
     ctx.translate(a, b);
-    ctx.scale(big * (interior ? 1.16 : 1), big * (interior ? 1.16 : 1));
+    const size=type==="you" ? heroScale() : big * (interior ? 1.16 : 1);
+    ctx.scale(size,size);
     const hero = type === "you",
       npc = type === "npc",
       dead = type === "foe",
@@ -1581,7 +1588,7 @@ const Art = (() => {
     }
     ctx.scale(dir < 0 ? -1 : 1, 1);
     if (runner) ctx.transform(1,0,-0.16,0.94,0,0);
-    const jacket = pose?.flash || (hero ? "#bd7147" : npc ? "#658a79" : type === "porter" ? "#80585a" : elite ? "#80655a" : runner ? "#a77a57" : "#87916f"),
+    const jacket = pose?.flash || (hero ? "#eb914c" : npc ? "#658a79" : type === "porter" ? "#80585a" : elite ? "#80655a" : runner ? "#a77a57" : "#87916f"),
       pants = hero ? "#485d57" : "#606d58";
     if (type === "sleep") {
       ellipse(0, -3, 11.4, 4.5, "#8c9577", ink, 1.2);
@@ -2583,8 +2590,8 @@ const Art = (() => {
       if (a.scenery) {
         const item=a.scenery;
         const depth=P(a.p.x,a.p.y)[1];
-        if (item.site && subjects.some(([x,y])=>depth>y && x>a.x+8 && x<a.x+item.w-8 && y-16>a.y+4 && y<a.y+item.h))
-          ctx.globalAlpha=0.56;
+        if (subjects.some(([x,y])=>depth>y && x>a.x+8 && x<a.x+item.w-8 && y-16>a.y+4 && y<a.y+item.h))
+          ctx.globalAlpha=0.32;
         ctx.drawImage(item.cvs,a.x,a.y,item.w,item.h);
         if (item.site && s.sites[item.site]) {
           const b=Street.building(item.site);
@@ -2639,6 +2646,21 @@ const Art = (() => {
 
     }
     if (!Street.daylight()) nightLighting(s,pr,dpi);
+    if (!Transport.driver(s)) {
+      const [x,y]=P(s.p.x,s.p.y), u=1/pr.scale;
+      const top=y-32*heroScale()-6*u;
+      if (!hurt && !v.search) poly([[x-6*u,top-5*u],[x,top-3*u],[x+6*u,top-5*u],[x,top+2*u]],"#ffd28a","#392e22",1.4*u);
+      if (pr.scale<.68) {
+        ellipse(x,y+u,9*u,3.7*u,null,"#382619",3*u);
+        ellipse(x,y+u,9*u,3.7*u,null,"#ffc37a",1.6*u);
+      }
+      if (s.p.hp<100) {
+        ctx.fillStyle="#221d1a";
+        ctx.fillRect(x-16*u,y+9*u,32*u,5*u);
+        ctx.fillStyle=s.p.hp<=30 ? "#ff7252" : "#ffd28a";
+        ctx.fillRect(x-15*u,y+10*u,30*u*s.p.hp/100,3*u);
+      }
+    }
     for (const e of visibleEnemies) if (!e.sleep) infectedMark(anchors.get(e.id),s,pr);
     if (warningRing) {
       poly(warningRing, finalBeat ? "#8c342653" : "#70382d3b", "#4d302d", 4.9);
@@ -2675,12 +2697,13 @@ const Art = (() => {
       cueTag(finalBeat ? "重躯临砸" : "重躯蓄力", x, warningY, "charge", 1, motionReduced() ? null : charge);
     }
     if (v.search) {
-      const q = P(s.p.x, s.p.y);
-      ellipse(q[0], q[1] - 40, 9, 9, "#f3e3bd", ink, 1);
-      ctx.strokeStyle = "#ac6e40";
-      ctx.lineWidth = 3;
+      const [x,y]=P(s.p.x,s.p.y), u=1/pr.scale;
+      const top=y-32*heroScale()-12*u;
+      ellipse(x,top,10*u,10*u,"#18252c", "#fff1cf", u);
+      ctx.strokeStyle = "#ffc478";
+      ctx.lineWidth = 3*u;
       ctx.beginPath();
-      ctx.arc(q[0], q[1] - 40, 6, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * v.search.percent);
+      ctx.arc(x,top,6.5*u,-Math.PI/2,-Math.PI/2+Math.PI*2*v.search.percent);
       ctx.stroke();
     }
     ctx.restore();
