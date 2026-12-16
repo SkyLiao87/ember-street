@@ -1441,6 +1441,7 @@ Apache 2.0 许可证	Apache 2.0 License
 这次生存结束了	Your run is over
 你的体力耗尽了。	You ran out of health.
 最后一击	Last hit
+来源未记录	Source not recorded
 从旧公寓沿外侧绕到木堆，捆好就回家入仓。	Take the outer path from the Old Apartments. Head home as soon as the bundle is tied.
 搜一处柜子	Search a cabinet
 走近柜子，用手灯照亮后点它搜寻。	Walk up to a cabinet. Light it with your lamp, then tap it to search.

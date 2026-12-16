@@ -297,7 +297,16 @@ test("the West Street shortcut and outer path lead to different risks for the sa
   assert.match(lastHit.tip,/沿外侧/);
   game.relaunch();
   assert.deepEqual(game.status().lastHit,lastHit);
+  assert.equal(lastHit.clock,"10:50");
+  const changed=game.saved();
+  changed.elapsed=0;
+  Object.assign(changed.p,{x:9.5,y:5});
+  const resumed=launch(777,changed);
+  assert.notEqual(resumed.status().clock,lastHit.clock);
+  assert.deepEqual(resumed.status().lastHit,lastHit);
   const legacy=game.saved();
+  const {clock:oldClock,location:oldLocation,tip:oldTip,who:oldWho,...legacyHit}=legacy.lastHit;
+  assert.deepEqual(launch(777,{...legacy,lastHit:legacyHit}).status().lastHit,lastHit);
   delete legacy.lastHit;
   assert.equal(launch(777,legacy).status().lastHit,null);
   for (const mode of ["reset","newCampaign"]) {

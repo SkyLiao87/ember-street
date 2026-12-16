@@ -496,16 +496,18 @@ private struct EndingScreen: View {
                     Label(won ? s.cycleLabel+" · 08:00" : "GAME OVER · "+s.cycleLabel+" · "+s.phaseLabel,
                           systemImage:won ? "checkmark.shield.fill" : "shield.fill")
                         .font(tabular(12)).tracking(1.4).foregroundStyle(tint)
-                    streetCaption(won ? (s.mode == .campaign ? (s.outcomeText ?? streetCopy("西岸的灯亮了","West Bank Lights Up")) : "第三轮尸潮退了") : "西岸街失守")
+                    streetCaption(won ? (s.mode == .campaign ? (s.outcomeText ?? streetCopy("西岸的灯亮了","West Bank Lights Up")) : "第三轮尸潮退了") : (s.ending == "hurt" ? "这次生存结束了" : "西岸街失守"))
                         .font(calligraphy(43)).lineLimit(2).minimumScaleFactor(0.72)
                         .accessibilityAddTraits(.isHeader)
                         .accessibilityIdentifier("ending_title")
                     StreetRule(tint:tint)
                     if let hit = s.lastHit {
                         streetCaption("最后一击 · "+hit.source).font(.system(size:16,weight:.bold)).foregroundStyle(tint)
-                        streetCaption(s.clock+" · "+hit.location+" · "+hit.health).font(tabular(13))
+                        streetCaption((hit.clock ?? s.clock)+" · "+hit.location+" · "+hit.health).font(tabular(13))
                         streetCaption(hit.tip).font(.system(size:14)).foregroundStyle(StreetInk.muted)
                             .fixedSize(horizontal:false,vertical:true)
+                    } else if s.ending == "hurt" {
+                        streetCaption("最后一击 · 来源未记录").font(.system(size:14)).foregroundStyle(StreetInk.muted)
                     } else {
                         streetCaption(won ? (s.mode == .campaign ? (s.outcomeStory ?? s.outcomeText ?? "") : s.recruited ? "撞门声终于停了。街对面，阿岚用手遮着灯，向你招了招。" : "撞门声终于停了。你拨开门闩，街上只剩自己提灯的光。") :
                              (s.ending == "hurt" ? "体力已经耗尽。街口的追击声渐渐远去。" : "\(s.base)的最后一道防线倒下了。"))
@@ -558,9 +560,11 @@ private struct ResultsScreen: View {
                         .foregroundStyle(tint)
                 }
                 if let hit = s.lastHit {
-                    streetCaption("最后一击 · "+hit.source+"   /   "+s.clock+" · "+hit.location+" · "+hit.health)
+                    streetCaption("最后一击 · "+hit.source+"   /   "+(hit.clock ?? s.clock)+" · "+hit.location+" · "+hit.health)
                         .font(.system(size:14,weight:.semibold)).foregroundStyle(tint)
                         .lineLimit(2).minimumScaleFactor(0.85).frame(maxWidth:.infinity,alignment:.leading)
+                } else if s.ending == "hurt" {
+                    streetCaption("最后一击 · 来源未记录").font(.system(size:14)).foregroundStyle(StreetInk.muted)
                 } else {
                     StreetRule(tint:tint)
                 }

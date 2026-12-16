@@ -16,6 +16,13 @@ test("English is the default and Chinese returns the original campaign copy", ()
   assert.equal(copies.setLanguage("fr"), "en");
 });
 
+test("legacy results explicitly say the hit source was not recorded", () => {
+  const copies=gameText();
+  assert.equal(copies.text("来源未记录"),"Source not recorded");
+  copies.setLanguage("zh-Hans");
+  assert.equal(copies.text("来源未记录"),"来源未记录");
+});
+
 test("first outing controls explain the next step in both languages", () => {
   const copies=gameText();
   const controls=["首趟路线","显示全部","收起详情","走进起居室","搜索抽屉","先找到一份罐头","阿岚外出了","与阿岚交谈"];

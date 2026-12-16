@@ -2351,7 +2351,7 @@
     playWatch("hurt", 0.62);
     if (s.p.hp <= 0 && s.campaign && H.rescue(s)) { toast("街坊扶你站了起来"); save(); }
     else if (s.p.hp <= 0) {
-      s.lastHit = {kind, resident, damage:n, before:Math.ceil(before)};
+      s.lastHit = {kind, resident, damage:n, before:Math.ceil(before), ...lastHitContext(kind, resident)};
       finish("hurt");
     }
     else useFieldKit();
@@ -3883,30 +3883,37 @@
       '<section class="credit-item">'+icon("sound")+'<div><h3>守夜拟音</h3><p>使用 rubberduck 与 qubodup 的 CC0 声音素材。</p></div></section>'+
       '<button class="primary" data-modal="back">'+modalBackLabel()+'</button></section>';
   }
-  function lastHitReport() {
-    const hit=s.lastHit;
-    if (s.ending!=="hurt" || !hit || !Object.hasOwn(hitNames,hit.kind) ||
-        !Number.isFinite(hit.damage) || !Number.isFinite(hit.before)) return null;
+  function lastHitContext(kind, resident) {
     let location, tip;
     if (S.outdoor(s.place)) {
       const tile=S.currentDistrict(s);
       const pile=tile.hub && Object.values(H.piles).find(p=>D(s.p,p)<1.5);
       location=pile ? pile.name : !tile.hub ? tile.name : s.p.x<5 ? "西街" : s.p.x<10 ? "诊所门前" : "东街";
     } else location=s.place==="annex" ? H.homes[s.block.inside].room : S.building(s.place).name;
-    if (hit.kind==="slam") tip="重躯抬臂时退出警戒圈，落砸后再靠近。";
-    else if (hit.kind==="porter") tip="截货后尽快进屋，搬运工会停止追赶。";
+    if (kind==="slam") tip="重躯抬臂时退出警戒圈，落砸后再靠近。";
+    else if (kind==="porter") tip="截货后尽快进屋，搬运工会停止追赶。";
     else if (s.phase==="night") tip=S.outdoor(s.place) ? "提前回到门内，隔着门板守住入口。" : "守门时尽早修门，别让感染者冲进屋。";
     else if (location===H.piles.west.name && s.day===1 && s.base==="home") tip="从旧公寓沿外侧绕到木堆，捆好就回家入仓。";
     else tip=s.block.haul ? "扛着撑木走得慢。绕开休眠者，进屋就能甩开追击。" : "绕开休眠者，惊醒它们后可以进屋躲避。";
-    const who=hit.kind==="porter" && Object.hasOwn(H.homes,hit.resident) ? " · "+H.nameOf(s,hit.resident) : "";
-    return {source:hitNames[hit.kind]+who+" −"+hit.damage, location, health:"体力 "+hit.before+" → 0", tip};
+    const who=kind==="porter" && Object.hasOwn(H.homes,resident) ? H.nameOf(s,resident) : "";
+    return {location, tip, who, clock:streetClock(s.day,s.phase,s.elapsed)};
   }
-  function lastHitHTML(includeTime=false) {
+  function lastHitReport() {
+    const hit=s.lastHit;
+    if (s.ending!=="hurt" || !hit || !Object.hasOwn(hitNames,hit.kind) ||
+        !Number.isFinite(hit.damage) || !Number.isFinite(hit.before)) return null;
+    // Pre-snapshot saves already have a known hit but no frozen context. Retain their existing display.
+    const record=typeof hit.location==="string" && typeof hit.tip==="string" &&
+      typeof hit.who==="string" && /^\d{2}:\d{2}$/.test(hit.clock) ? hit : lastHitContext(hit.kind,hit.resident);
+    const who=record.who ? " · "+record.who : "";
+    return {source:hitNames[hit.kind]+who+" −"+hit.damage, location:record.location,
+      health:"体力 "+hit.before+" → 0", tip:record.tip, clock:record.clock};
+  }
+  function lastHitHTML() {
+    if (s.ending!=="hurt") return "";
     const hit=lastHitReport();
-    if (!hit) return "";
-    const time=includeTime ? streetClock(s.day,s.phase,s.elapsed)+" · " : "";
-    return '<div class="last-hit"><strong>最后一击 · '+escapeHTML(hit.source)+'</strong>'+
-      '<span>'+time+escapeHTML(hit.location)+' · '+hit.health+'</span><p>'+hit.tip+'</p></div>';
+    const detail=hit ? '<span>'+escapeHTML(hit.clock)+' · '+escapeHTML(hit.location)+' · '+hit.health+'</span><p>'+escapeHTML(hit.tip)+'</p>' : '';
+    return '<div class="last-hit"><strong>最后一击 · '+(hit ? escapeHTML(hit.source) : "来源未记录")+'</strong>'+detail+'</div>';
   }
   function gameOverHTML() {
     const night=s.phase==="night";
@@ -3958,7 +3965,7 @@
     return '<section class="settlement-screen"><header class="settlement-head"><div><small class="modal-over">'+place+'</small>'+
       '<h2 id="dialogTitle">本局结算</h2></div><span class="settlement-outcome '+(won?"has-won":"has-lost")+'">'+
       icon(won?"flag":"door")+(won?"生还":s.ending==="hurt"?"体力耗尽":"防线失守")+'</span></header>'+
-      lastHitHTML(true)+'<dl class="settlement-stats">'+stats.map(([label,value])=>'<div><dt>'+label+'</dt><dd>'+value+'</dd></div>').join("")+'</dl>'+
+      lastHitHTML()+'<dl class="settlement-stats">'+stats.map(([label,value])=>'<div><dt>'+label+'</dt><dd>'+value+'</dd></div>').join("")+'</dl>'+
       '<div class="settlement-meters">'+meters.map(([label,value,max])=>'<div><span>'+label+' <b>'+value+' / '+max+'</b></span>'+
         '<progress aria-label="'+label+'" value="'+value+'" max="'+max+'"></progress></div>').join("")+'</div>'+
       (watch.length ? '<table class="watch-table settlement-watches"><caption>据点守望记录</caption><thead><tr><th>轮次</th><th>据点</th><th>门耐久</th><th>撑木挡击</th></tr></thead><tbody>'+
