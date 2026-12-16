@@ -1560,6 +1560,74 @@ const Art = (() => {
     }
     return {x,y,scale};
   }
+  // Native vector silhouettes, drawn in the world at the same ground anchors
+  // as the former heavy actor. Pose follows combat state; it never sets it.
+  function namedActorScale(scale) { return Math.max(interior?1.55:1.38, .82/scale); }
+  function namedActor(p, dir, step, pose) {
+    const [x,y]=P(p.x,p.y), edge="#252b2a";
+    const raised=p.windup>0 && !(p.boss==="rail" && p.diverted), down=p.recovery>0;
+    ctx.save();
+    ctx.translate(x,y);
+    const z=namedActorScale(projection.scale);
+    ctx.scale(z,z);
+    ellipse(0,1,13,3.6,"#252b2a55");
+    if (pose) {
+      ctx.translate(pose.x,pose.y);
+      ctx.rotate(pose.lean);
+      ctx.scale(1,pose.height);
+    }
+    ctx.scale(dir<0?-1:1,1);
+    const shape=(pts,c)=>poly(pts,c,edge,1.8);
+    const path=(pts,c,w)=>line(pts,c,w);
+    const body=(c)=>pose?.flash || c;
+    if(p.boss==="pump"){
+      // A bent station worker, all boiler and low weight. The hose arches
+      // above the housings on charge and hangs limp on recovery.
+      path([[-10,-13],[-10+step,-2],[-14+step,0]],edge,5);
+      path([[5,-11],[5-step,-2],[10-step,0]],edge,5);
+      shape([[-14,-15],[-13,-25],[-6,-28],[6,-26],[10,-19],[11,-11],[-7,-8]],body("#667b74"));
+      const h=raised?-37:-30;
+      shape([[-17,-16],[-18,h+7],[-12,h],[-5,h],[-1,h+5],[1,-17],[-5,-13]],body("#397f84"));
+      path([[-15,h+8],[-4,h+7]],"#b3d4bf",2.3);
+      path([[-14,h+12],[-4,h+11]],edge,2);
+      const n=down?4:raised?-6:0;
+      shape([[4,-24+n],[12,-24+n],[17,-20+n],[16,-14+n],[8,-13+n],[3,-17+n]],"#92a895");
+      path([[3,-19+n],[17,-19+n]],"#d1c592",2.4);
+      const q=raised?-35:down?-5:-13;
+      path([[-15,h+5],[-20,h+9],[-19,-13],[-11,-8],[9,-9],[17,q+5],[20,q]],edge,4);
+      path([[-15,h+5],[-20,h+9],[-19,-13],[-11,-8],[9,-9],[17,q+5],[20,q]],"#a0c4a9",1.5);
+    } else if(p.boss==="rail") {
+      // Tall, square step; takes the front of a freight car with him.
+      path([[-9,-16],[-11+step,-3],[-16+step,0]],edge,5);
+      path([[7,-16],[10-step,-4],[16-step,0]],edge,5);
+      shape([[-12,-31],[2,-34],[12,-29],[13,-13],[-11,-12]],body("#7e6854"));
+      shape([[-9,-32],[-8,-39],[0,-41],[7,-37],[7,-31]],"#ad9877");
+      path([[-10,-34],[8,-34]],"#d8c7a0",2.2);
+      ctx.save();
+      ctx.translate(raised?2:p.diverted?-12:10,raised?-28:down?-10:-18);
+      ctx.rotate(raised?-.12:p.diverted?.68:down?.8:.31);
+      shape([[-15,-12],[13,-12],[13,10],[-15,10]],body("#9d8054"));
+      path([[-13,-9],[11,-9]],"#e2c08a",2);
+      for(let k=-10;k<=10;k+=7)path([[k,-6],[k,7]],"#4e5044",1.6);
+      path([[-13,6],[10,-8]],"#c4ac78",2.7);
+      ctx.restore();
+    } else {
+      // Narrow bell coat and an unmistakable lantern at the end of a hook.
+      path([[-5,-10],[-4+step,-1],[-8+step,0]],edge,3.6);
+      path([[4,-9],[5-step,-1],[9-step,0]],edge,3.6);
+      const dip=down?9:0;
+      shape([[-8,-32+dip],[4,-35+dip],[9,-26+dip],[6,-19],[13,-8],[5,-5],[-11,-8],[-8,-18]],body("#626755"));
+      shape([[-10,-34+dip],[-6,-45+dip],[1,-47+dip],[7,-39+dip],[5,-33+dip]],"#41483c");
+      path([[-8,-37+dip],[6,-37+dip]],"#d0bb8a",2.2);
+      path([[-3,-29+dip],[-4,-15],[0,-8]],"#a3a487",1.6);
+      const lamp=raised?(p.pulses===1?-46:-34):down?-13:-24;
+      path([[4,-26+dip],[13,-23+dip],[18,lamp-10],[22,lamp-9],[23,lamp-5]],edge,3.1);
+      shape([[17,lamp-5],[24,lamp-5],[26,lamp+3],[23,lamp+9],[18,lamp+9],[15,lamp+3]],"#e4c774");
+      path([[20,lamp-3],[20,lamp+7]],"#fff0b6",2);
+      if(raised && p.pulses===1) path([[27,lamp-7],[30,lamp-3],[28,lamp],[32,lamp+4]],"#fff1bd",1.4);
+    }
+    ctx.restore();
+  }
   function heroScale() {
     return Math.max(interior ? 1.16 : 1, Math.min(1.8, .68 / projection.scale));
   }
@@ -2107,7 +2175,8 @@ const Art = (() => {
     }
     if (e.hp < e.max || e.elite) {
       const q = P(e.x, e.y);
-      const bar = q[1] - (e.elite ? (e.windup > 0 ? (interior ? 63 : 55) : 44) : 34);
+      const bossTop=e.boss==="pump" ? (e.windup>0 ? 37 : 30) : e.boss==="rail" ? 44 : e.boss==="relay" ? (e.windup>0 && e.pulses===1 ? 57 : 47) : 0;
+      const bar = q[1] - (bossTop ? bossTop*namedActorScale(pr.scale)+7/pr.scale : e.elite ? (e.windup > 0 ? (interior ? 63 : 55) : 44) : 34);
       ctx.fillStyle = "#4d574a";
       ctx.fillRect(q[0] - 7, bar, 14, 2.6);
       ctx.fillStyle = "#d79b78";
@@ -2490,8 +2559,9 @@ const Art = (() => {
     }
     const winding = Street.visibleWindup(s);
     const warning = winding && Street.slamPoint(s.base, winding.place, s.place);
-    const warningRing = warning && groundRing(warning, Street.heavyAttack.radius);
-    const charge = warning ? 1 - winding.windup / Street.heavyAttack.windup : 0;
+    const hazard=winding && Civic.bosses[winding.boss];
+    const warningRing = warning && groundRing(warning, hazard?.reach || Street.heavyAttack.radius);
+    const charge = warning ? 1 - winding.windup / (hazard?.warn || Street.heavyAttack.windup) : 0;
     const finalBeat = warningRing && winding.windup <= 0.30;
     const visibleFx = v.fx.filter((f) => f.time <= f.life && Street.visibleEffect(s,f));
     const door = night ? Street.slamPoint(s.base, "street", s.place) : null;
@@ -2618,7 +2688,10 @@ const Art = (() => {
         ctx.globalAlpha = 1;
         continue;
       }
-      actor(a.p, a.type, v.t, a.move, a.dir, a.elite, pose, a.type==="you"?s.field:null);
+      if (a.p.boss && Civic.bosses[a.p.boss]) {
+        const step=a.move && !motionReduced() ? Math.sin(v.t*10+a.p.x)*1.8 : 0;
+        namedActor(a.p,a.dir,step,pose);
+      } else actor(a.p, a.type, v.t, a.move, a.dir, a.elite, pose, a.type==="you"?s.field:null);
       if (a.resident && a.p.mode !== "home") {
         const [px,py] = P(a.p.x,a.p.y,0.9);
         ctx.font = "bold 10px sans-serif";
@@ -2665,7 +2738,7 @@ const Art = (() => {
     if (warningRing) {
       poly(warningRing, finalBeat ? "#8c342653" : "#70382d3b", "#4d302d", 4.9);
       if (!motionReduced())
-        poly(groundRing(warning, Street.heavyAttack.radius * charge), "#bf63452b", null);
+        poly(groundRing(warning, (hazard?.reach || Street.heavyAttack.radius) * Math.max(0,Math.min(1,charge))), "#bf63452b", null);
       ctx.setLineDash([8, 5]);
       poly(warningRing, null, finalBeat ? "#ffe3b4" : "#ffc89d", finalBeat ? 3.2 : 2.2);
       ctx.setLineDash([]);
@@ -2694,7 +2767,7 @@ const Art = (() => {
     drawGateCues(visibleFx, door, warningY);
     if (warningRing) {
       const [x] = P(warning.x, warning.y);
-      cueTag(finalBeat ? "重躯临砸" : "重躯蓄力", x, warningY, "charge", 1, motionReduced() ? null : charge);
+      cueTag(hazard ? hazard.attack[GameText.language()==="en" ? 1 : 0] : finalBeat ? "重躯临砸" : "重躯蓄力", x, warningY, "charge", 1, motionReduced() ? null : charge);
     }
     if (v.search) {
       const [x,y]=P(s.p.x,s.p.y), u=1/pr.scale;

@@ -42,6 +42,7 @@
           <h1 id="frontTitle">余烬街</h1>
           <p class="front-premise">西岸没有日出。警报停时出门，警报响时守门。</p>
           <p class="front-save" id="frontSave" hidden></p>
+          <p class="front-save" id="frontStorage" role="status" hidden></p>
           <div class="front-actions">
             <button id="frontContinue" class="front-primary" data-front="resume" hidden></button>
             <button id="frontNew" class="front-primary" data-front="new">开始生存 <span data-icon="arrow" aria-hidden="true"></span></button>
@@ -124,8 +125,10 @@
           </div>
           <div class="compass" aria-hidden="true"><span>N</span><i></i></div>
           <div class="heavy-status" id="heavyStatus" hidden>
-            <div><strong>重躯</strong><span id="heavyIntent" aria-live="polite"></span></div>
+            <div><strong id="heavyTitle">重躯</strong><span id="heavyIntent" aria-live="polite"></span></div>
             <progress id="heavyLife" aria-label="重躯体力"></progress>
+            <button id="bossInput" type="button" aria-keyshortcuts="R" aria-describedby="bossCost" title="R" hidden></button>
+            <small id="bossCost" hidden>断电后今夜暂停分配电力</small>
           </div>
           <div class="markers" id="markers" aria-label="地图上的地点"></div>
           <div id="phaseVeil" class="phase-veil" aria-hidden="true"></div>
@@ -154,6 +157,7 @@
           </div>
         </section>
         <aside class="rail">
+          <div id="namedWatchDock"></div>
           <div id="fieldBelt" class="field-belt" aria-label="随身道具" hidden>
             <div class="field-buttons">
               <button id="tinAction" class="small-act"></button>

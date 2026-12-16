@@ -7,7 +7,7 @@ const scripts = ["mobile/Resources/engine-host.js", "city.js", "world.js", "hous
   .map(file => new Script(readFileSync(join(__dirname, "..", file), "utf8"), { filename: file }));
 const languageCatalog=new Script(readFileSync(join(__dirname,"..","localization.js"),"utf8")+"\nGameText");
 
-function launch(seed, oldRun, language) {
+function launch(seed, oldRun, language, {civic=false}={}) {
   const saves = new Map();
   const classicKey="ember-street.single.v1", campaignKey="ember-street.rebuild.v1";
   if (oldRun) {
@@ -27,7 +27,12 @@ function launch(seed, oldRun, language) {
       random: {value: () => (nextSeed++ >>> 0) / 0x100000000}
     });
     if (language) languageCatalog.runInContext(context).setLanguage(language);
-    for (const script of scripts) script.runInContext(context);
+    for (const [i,script] of scripts.entries()) {
+      script.runInContext(context);
+      // The browser feature can be exercised via engine steps without pretending
+      // the current native client has the new controls.
+      if(i===0 && civic) context.EmberNative.civicQA=true;
+    }
     game = context.emberGame;
   }
   load();

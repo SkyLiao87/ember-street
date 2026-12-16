@@ -1952,13 +1952,22 @@ dialog[data-view="vehicle"] { width: min(430px, 93vw); }
   .front[data-view="menu"] .front-scene { inset:0; }
   .front[data-view="menu"] .front-scene img { object-position:59% top; height:61%; }
   .front[data-view="menu"] .front-scene::after { background:linear-gradient(0deg,#10191f 34%,transparent 66%); }
-  .front-menu { align-items: end; padding: clamp(197px, 41dvh, 370px) 7vw 24px; }
+  /* Let the cover fill the space left after the actual title and save
+     message, rather than pushing the second mode below the viewport. */
+  .front-menu { align-items: end; padding: max(12px, env(safe-area-inset-top)) 7vw max(18px, env(safe-area-inset-bottom)); }
   .front-menu-inner { width: min(100%, 370px); }
   .front-menu h1 { margin-top: 9px; margin-bottom: 8px; font-size: clamp(50px, 13vw, 76px); }
   .front-premise { margin-bottom: 21px; }
   .front-actions { max-width: none; }
   .front-tools button, .result-links button { min-height: 44px; }
   .intro-caption { gap: 21px; padding-bottom: max(32px, env(safe-area-inset-bottom)); }
+}
+@media (max-height: 680px) and (orientation: portrait) {
+  .front[data-view="menu"] .front-scene::after { background:linear-gradient(0deg,#10191f 39%,transparent 79%); }
+  .front-menu h1 { font-size: 44px; }
+  html[lang="en"] .front-menu h1 { font-size: clamp(32px, 10.8vw, 42px); }
+  .front-premise { margin-bottom: 14px; }
+  .front-tools { margin-top: 7px; }
 }
 @media (max-height: 480px) and (orientation: landscape) {
   .front-menu { padding-block: 14px; }
@@ -2439,3 +2448,115 @@ body:has(#dialog[open][data-view="settings"]) #sound { visibility: hidden; }
   .app .rail-scroll { flex: none; overflow: visible; }
   .app > footer { flex: none; min-height: 24px; }
 }
+
+/* Named watch profiles keep the warning readable without sound or color. */
+.heavy-status.civic-boss { width:min(252px,58%); border-color:var(--boss-color); }
+.heavy-status.civic-boss > div { align-items:flex-start; flex-direction:column; gap:2px; }
+.civic-boss #bossInput {
+  pointer-events:auto; width:100%; min-height:44px; margin-top:6px;
+  border:1px solid var(--boss-color); border-radius:3px;
+  background:#202a2a; color:#fff2d4; font-size:12px; font-weight:700;
+}
+.civic-boss #bossInput:focus-visible { outline:3px solid var(--boss-color); }
+/* On a compact map, a transient duplicate cue can cover the timed control.
+   Keep the persistent live intent and the whole 44px counter target visible. */
+@media (max-height: 730px) {
+  .heavy-status.civic-boss:has(#bossInput:not([hidden])) ~ .toast {
+    opacity: 0; transition: none;
+  }
+}
+.civic-notice,.civic-workshop {
+  margin:9px 0; border:1px solid var(--line); padding:9px; border-radius:4px;
+}
+.civic-workshop > summary { cursor:pointer; min-height:44px; align-content:center; font-weight:700; }
+.civic-workshop:not([open]) { padding-block:0; }
+.civic-recipe small,.civic-notice p { display:block; margin:5px 0; }
+.civic-recipe .small-act,.civic-notice .small-act,.civic-workshop > .small-act { min-height:44px; }
+/* The long English masthead must not spill into the phase or clock on phones.
+   Keep the title in the accessibility tree; use the existing house mark. */
+@media (max-width: 420px) and (orientation: portrait) {
+  html[lang="en"] .mast .brandmark { display:block; }
+  html[lang="en"] .mast .brand > div {
+    position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%);
+  }
+}
+
+/* Read the warning beside the map, not on top of the thing that attacks. */
+#namedWatchDock:empty { display:none; }
+#namedWatchDock {
+  position:sticky; top:0; z-index:6; flex:none;
+  background:#202e2c; color:#fff2d4;
+}
+.civic-boss[data-cue="threat"] #heavyIntent { color:#ffe1a8; font-weight:700; }
+.civic-boss[data-cue="recover"] #heavyIntent { color:#bcf2c9; font-weight:700; }
+#bossCost:not([hidden]) { display:block; margin-top:4px; color:#ffe1a8; font-size:11px; line-height:1.3; }
+#namedWatchDock .civic-boss {
+  position:relative; inset:auto; z-index:auto; width:auto;
+  display:grid; grid-template-columns:minmax(0,1fr) minmax(84px,34%);
+  grid-template-rows:auto auto; align-items:center; column-gap:9px;
+  padding:5px 9px; border:0; border-left:3px solid var(--boss-color); border-radius:0;
+}
+#namedWatchDock .civic-boss > div { grid-column:1; grid-row:1; }
+#namedWatchDock .civic-boss strong { font:700 13px/1.15 system-ui,sans-serif; }
+#namedWatchDock .civic-boss span { line-height:1.2; }
+#namedWatchDock .civic-boss progress { grid-row:2; grid-column:1; }
+#namedWatchDock #bossInput {
+  grid-column:2; grid-row:1 / 3; margin:0;
+  padding:3px 5px; line-height:1.15; overflow-wrap:anywhere;
+}
+#namedWatchDock #bossCost { grid-column:1 / -1; margin:3px 0 0; }
+#namedWatchDock .civic-boss:has(#bossInput[hidden]) {
+  grid-template-columns:minmax(0,1fr) minmax(44px,23%); grid-template-rows:auto;
+}
+#namedWatchDock .civic-boss:has(#bossInput[hidden]) progress { grid-row:1; grid-column:2; margin:0; }
+@media (max-width:690px) and (max-height:730px) {
+  .app:has(#namedWatchDock #bossInput:not([hidden])) .viewport .toast {
+    opacity:0; transition:none;
+  }
+}
+@media (min-width:691px) {
+  .viewport > .civic-boss { top:14px; right:55px; }
+}
+
+.civic-workshop { --craft-rule: var(--line); }
+.civic-workshop .civic-minor { font-size:12px; line-height:1.35; margin:3px 0 8px; }
+.civic-family {
+  display:grid; grid-template-columns:repeat(3,minmax(0,1fr));
+  margin:8px 0; gap:4px;
+}
+.civic-family button {
+  min-height:44px; min-width:0; padding:2px;
+  display:flex; align-items:center; justify-content:center; gap:4px;
+  border:1px solid var(--craft-rule); border-radius:3px;
+  font:700 11px/1.15 system-ui,sans-serif; overflow-wrap:anywhere;
+  background:transparent; color:inherit;
+}
+.civic-family button svg { width:15px; height:15px; flex:none; }
+.civic-family button[aria-pressed="true"] {
+  background:#253a36; color:#f7eac5; border-color:#253a36;
+  box-shadow:inset 0 -3px 0 #cfa864;
+}
+.civic-workshop .civic-pack { font-size:12px; margin:6px 0; }
+.civic-workshop .civic-recipe { margin:0 0 6px; padding:7px; border:1px solid var(--craft-rule); }
+.civic-workshop .civic-recipe p { margin:4px 0; font-size:12px; color:inherit; }
+.civic-costs { padding:0; margin:6px 0; list-style:none; }
+.civic-costs li {
+  display:flex; justify-content:space-between; align-items:center;
+  flex-wrap:wrap; gap:1px 6px; min-width:0; padding:3px 0;
+  border-top:1px solid var(--craft-rule);
+}
+.civic-costs li .item-count { margin:0; font-size:11px; padding:1px 4px; }
+.civic-costs li small { margin:0; font-size:11px; line-height:1.45; }
+.civic-costs .item-name { position:static; width:auto; height:auto; clip-path:none; }
+.civic-costs .civic-short small { font-weight:700; }
+.civic-fork {
+  margin:9px 0 5px; border-left:2px solid #bd985e; padding:3px 6px;
+  line-height:1.3; font-size:12px;
+}
+.civic-fork p { margin:0; }
+.civic-fork small { display:block; margin-top:3px; }
+.civic-workshop .civic-lead {
+  margin:5px 0; padding:5px 6px; border-left:2px solid #bd985e; font-size:11px; line-height:1.35;
+}
+.civic-order { display:flex; gap:4px; align-items:center; justify-content:space-between; }
+.civic-order button { max-width:86%; }

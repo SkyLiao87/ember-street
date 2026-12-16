@@ -1,5 +1,5 @@
 // Optional acceptance test: serve this checkout locally and provide Playwright + Chromium.
-const { chromium } = require("playwright");
+const pw = require("playwright");
 const assert = require("node:assert/strict");
 const { readFile } = require("node:fs/promises");
 const { launch, waitFor } = require("../game-run.cjs");
@@ -177,11 +177,68 @@ async function validSlots(browser) {
   } finally {await page.close();}
 }
 
+
+// Existing storage may become unreadable without losing write permission.
+// A blank-looking title must never replace the old city in that case.
+async function unavailable(browser,reason) {
+  const page=await browser.newPage({viewport:{width:320,height:568},reducedMotion:"reduce"});
+  const errors=[];
+  page.on("pageerror",e=>errors.push(e.message));
+  page.setDefaultTimeout(12000);
+  const primary=freshSave("campaign");
+  const records=reason==="read" ? {
+    [classicKey]:freshSave("classic"), [campaignKey]:primary,
+    [campaignKey+".dawn"]:primary, [classicKey+".slot"]:"campaign"
+  } : {[classicKey+".language"]:"zh-Hans"};
+  try {
+    await page.addInitScript(({reason,records})=>{
+      for(const [k,v] of Object.entries(records)) localStorage.setItem(k,v);
+      const read=Storage.prototype.getItem;
+      window.inspectTestSlots=()=>Object.fromEntries(Object.keys(localStorage).map(k=>[k,read.call(localStorage,k)]));
+      if(reason==="read") Storage.prototype.getItem=()=>{throw new DOMException("denied","SecurityError")};
+      else Storage.prototype.setItem=()=>{throw new DOMException("full","QuotaExceededError")};
+    },{reason,records});
+    await page.goto(url);
+    const warning=page.locator("#frontStorage");
+    await warning.waitFor();
+    assert.match(await warning.innerText(),reason==="read" ? /Autosave unavailable/ : /无法自动存档/);
+    for(const [selector,pattern] of [["#frontNew",/15/],["#frontClassic",/3/]]) {
+      const button=page.locator(selector);
+      assert.match(await button.innerText(),pattern);
+      const bounds=await button.boundingBox();
+      assert(bounds.x>=0 && bounds.x+bounds.width<=321 && bounds.y+bounds.height<=568);
+    }
+    assert.deepEqual(await page.evaluate(()=>window.inspectTestSlots()),records);
+    await page.locator("#frontNew").click();
+    await page.locator("#front").waitFor({state:"hidden"});
+    await page.locator("#pause").click();
+    await page.locator('[data-modal="menu"]').click();
+    await warning.waitFor();
+    assert.deepEqual(await page.evaluate(()=>window.inspectTestSlots()),records);
+    assert.deepEqual(errors,[]);
+    console.log("PASS",reason,"denied: preflight warning, 320×568 menu, no writes to old saves");
+  } finally {await page.close();}
+}
+
 (async()=>{
-  const options=process.env.EMBER_CHROMIUM_PATH ? {executablePath:process.env.EMBER_CHROMIUM_PATH} : {};
-  const browser=await chromium.launch(options);
+  const engine=process.env.ENGINE || "chromium";
+  const options=engine==="chromium" && process.env.EMBER_CHROMIUM_PATH ? {executablePath:process.env.EMBER_CHROMIUM_PATH} : {};
+  const browser=await pw[engine].launch(options);
   try{
+    await unavailable(browser,"read");
+    await unavailable(browser,"write");
     await validSlots(browser);
+    for(const [name,corrupt] of [
+      ["missing resident",s=>delete s.block.people.lan],
+      ["missing lots",s=>s.survival.lots=null],
+      ["missing projects",s=>s.campaign.projects=null],
+      ["invalid salvage-store record",s=>s.civic={pack:{},stores:[],gear:{}}],
+    ]){
+      const s=JSON.parse(freshSave("campaign"));
+      corrupt(s);
+      await check(browser,{mode:"campaign",withoutOther:true,raw:JSON.stringify(s)});
+      console.log("  restored from",name);
+    }
     for(const fixture of [
       {mode:"classic"},{mode:"campaign"},{mode:"classic",refuse:"backup"},
       {mode:"classic",withoutOther:true,zh:true,raw:"{损坏的存档"},

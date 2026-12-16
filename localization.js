@@ -1655,7 +1655,60 @@ L · 备用电瓶	L · Spare battery
 在车里按住空格，卸完进屋就能挥击。	Hold Space in the car to start swinging as soon as you unload and go inside.
 卸完留在门外。挥击会中断卸货。	You’ll stay outside after unloading. Swinging interrupts the unload.
 撤入这栋建筑	Evacuate to this building
+倒灌者	Backwash
+空车长	Empty Conductor
+巡灯人	Lantern Warden
+倒灌水锤	Backwash surge
+空车推撞	Boxcar shove
+连段余电	Residual arc
+旧帆布	Canvas offcut
+旧号牌	Salvage plate
+旧线圈	Spent coil
+泵站回流阀	Pump check valve
+货站铜签	Freight tag
+变电所瓷芯	Ceramic relay
+退入内侧	Fall back
+翻信号牌	Flip signal
+切断支路	Cut the feed
+信号已翻	Signal flipped
+翻了信号牌，空车长转头	The Conductor turned toward the signal.
+切断支路，今晚暂失分配电力	Feed cut; assigned power is lost until dawn.
+已断开支路 · 今夜失去分配电力	Feed cut · Assigned power is off tonight
+配重门签挡下 · 本次未用撑木	Counterweight stop · No brace spent
+急修标记 · 多修最多 10 点门耐久	Repair chalk · Up to 10 extra door durability
+配重门签挡下	Counterweight block
+具名守夜记录	Named watch records
+昨夜回执	Last watch
+守住但未击退 · 无稀有遗留件	Held, not repelled · No rare salvage
+未守住 · 无稀有遗留件	Watch lost · No rare salvage
+断电后今夜暂停分配电力	Cutting pauses assigned power this watch
+守夜遗留件	Watch salvage
+回收遗留件	Recover salvage
+收回守夜遗留件	Recovered watch salvage
+专用旧件入仓	Store salvage parts
+取回旧据点专用旧件	Retrieve salvage from the previous shelter
+旧据点仓库	Previous shelter stock
+改装取消，分别退回原仓和背包	Retrofit cancelled; parts returned to their original sources.
+旧件改装	Salvage workshop
+待入仓	ready to store
+专用旧件先入仓再制造。基础改装完成后可选一条升级分支。	Store salvage parts before building. Each basic retrofit has two mutually exclusive branches.
+旧公寓、诊所、修车铺的柜子有可回收旧件。稀有件来自具名重躯。	Search the apartment, clinic and garage cabinets for parts. Named brutes leave rare components.
+专用件仓	Salvage store
+基础改装	Basic retrofit
+二选一升级	Choose one upgrade
+确认开工	Queue retrofit
+取消并原路退款	Cancel and return materials
+这条分支已锁定	Other branch installed
+先完成基础装备	Basic retrofit needed
+基础图纸尚未解锁	Blueprint not unlocked
+已有改装在制作	A retrofit is already queued
+需把专用旧件入仓	Store the required part first
+已回收	Recovered
+待回收	To recover
 开始重建战役	Rebuild the City
+街区重建 · 15 轮起	Rebuild · 15+ cycles
+西岸围城 · 3 轮	West Bank · 3 cycles
+无法自动存档。刷新或关闭后，本次进度可能丢失。	Autosave unavailable. You may lose progress if you reload or close this page.
 继续重建战役	Continue Rebuilding
 西岸围城	West Bank Siege
 续玩西岸围城	Continue West Bank Siege
@@ -1843,6 +1896,8 @@ L · 备用电瓶	L · Spare battery
 扛过三轮尸潮	已守过三夜	Survived all three nights
 缓冲器已到家。把门撑排入制作队列，守门时仍会完工。	缓冲器已到家。把门撑排入制作队列，入夜后仍会完工。	The damper is home. Queue the door brace at the workbench. It can finish during the watch.
 西岸围城	西岸三夜	Three Nights on the West Bank
+街区重建 · 15 轮起	街区重建 · 15 天起	Rebuild · 15+ days
+西岸围城 · 3 轮	西岸围城 · 3 夜	West Bank · 3 nights
 续玩西岸围城	续玩西岸三夜	Continue Three Nights
 从本轮搜寻开始时重试	从今天清晨重试	Retry from dawn
 轮初存档无法读取，可从主界面重新开局。	清晨存档无法读取，可从主界面重新开局。	The dawn save is unavailable. You can start a new run from the title screen.

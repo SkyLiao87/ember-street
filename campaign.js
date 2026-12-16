@@ -162,7 +162,10 @@ const Rebuild = (() => {
     }
     if (van.index===van.path.length) unloadShipment(s,van);
   }
-  function nightPower(s) { return s.campaign?.projects.power ? s.campaign.power : null; }
+  function nightPower(s) {
+    if (s.phase==="night" && s.civic?.night?.day===s.day && s.civic.night.cut) return null;
+    return s.campaign?.projects.power ? s.campaign.power : null;
+  }
   function relayView(s,language) {
     if (!s.campaign || s.phase!=="night" || s.ending) return null;
     const watch=s.block.history.at(-1), call=watch?.relay;
@@ -992,4 +995,225 @@ const Rebuild = (() => {
   }
   return {create,daily,tick,view,target,perform,receipt,marks,landmarks,van,nightPower,takeFreight,houseCircuit,litPorches,parcelSlots,parcelLabel,storeParcels,
     shiftRate,shiftLabel,shiftSummary,shiftBench,finishShift,workShift,relayView,relayReceipt};
+})();
+
+// Named siege encounters and salvage. Keep the save keys in the same city;
+// the starting workshop is not a second inventory for ordinary materials.
+const Civic = (() => {
+  const bosses = {
+    pump:{
+      name:["倒灌者","Backwash"], origin:["消防泵站","Firehouse pump"], color:"#59c9da", day:7, work:"water", hp:25,
+      warn:2.25, recover:3.4, reach:1.43, drop:"seal",
+      cue:["泵腔鼓起 · 退入内侧","Pressure rising · Fall back from the threshold"],
+      brief:["泵站的旧皮囊鼓成了背壳。听不见水响也能看见警戒圈。退出圈，水退再回门前。","A firehouse bladder swells on its back. Leave the marked area, then counter as the water recedes."],
+      entrance:["它在每扇门前弯腰，像还在给站里排水。","It bows at every threshold as if still draining the firehouse."],
+      attack:["倒灌水锤","Backwash surge"]
+    },
+    rail:{
+      name:["空车长","Empty Conductor"], origin:["铁路货运站","Freight terminal"], color:"#f2bb61", day:11, work:"freight", hp:31,
+      warn:2.8, recover:4.2, reach:1.35, drop:"tag",
+      cue:["扣紧车门 · 扳动信号牌诱开护壳","Loading shield locked · Flip the signal to expose it"],
+      brief:["空车长拖着货门，把仓当成最后一节车厢。它举门时翻信号牌骗它转向，再反击。","The Conductor wears a boxcar door. Flip the signal when it braces to turn its shield, then counter."],
+      entrance:["它敲了两下门，等不存在的下一站。","It knocks twice and listens for a station that isn't there."],
+      attack:["空车推撞","Boxcar shove"]
+    },
+    relay:{
+      name:["巡灯人","Lantern Warden"], origin:["滨河变电所","River substation"], color:"#caa0f9", work:"power", hp:34,
+      warn:2.55, recover:3.1, reach:1.63, drop:"relay",
+      cue:["灯丝发白 · 断开支路或连续避两次","White filament · Cut the feed or evade twice"],
+      brief:["它仍在巡查变电所。会沿同一处连放两次余电。切断支路能换来反击窗口，但今晚暂失分配电力。","It still patrols the substation. Expect two arcs. Cut the feed for a counter window at the cost of assigned power this watch."],
+      entrance:["街灯亮一盏，它就数一盏。最后数到你家。","It counts the streetlights as they come on. Yours is last."],
+      attack:["连段余电","Residual arc"]
+    }
+  };
+  const items = {
+    cloth:["旧帆布","Canvas offcut"], plate:["旧号牌","Salvage plate"], coil:["旧线圈","Spent coil"],
+    seal:["泵站回流阀","Pump check valve"], tag:["货站铜签","Freight tag"], relay:["变电所瓷芯","Ceramic relay"]
+  };
+  const salvage = { "home:0":"cloth", "home:1":"cloth", "clinic:0":"cloth", "clinic:1":"plate",
+    "garage:0":"plate", "garage:1":"coil", "garage:2":"coil" };
+  // Standard materials remain in the existing bag and per-building stores.
+  // Special items must be physically brought to the active workshop.
+  const plans = {
+    apron:{family:"pump", name:["导流披帘","Runoff apron"], supply:"cloth",cost:{cloth:1,wood:1},time:5,
+      effect:["倒灌冲击对人减伤 5。","Take 5 less damage from Backwash."]},
+    med:{family:"pump",base:"apron",name:["救护内袋","Aid liner"], trophy:"seal",cost:{cloth:1,pads:1},time:8,
+      effect:["保留导流；使用据点急救包多恢复 8 体力。","Keep runoff protection; base first-aid kits heal 8 more."]},
+    seal:{family:"pump",base:"apron",name:["防污套层","Sealed lining"],trophy:"seal",cost:{cloth:2},time:7,
+      effect:["保留导流；夜间普通咬伤的生命损失减少 2，仍有变异。","Keep runoff protection; ordinary night bites deal 2 less HP damage. Infection still applies."]},
+    sign:{family:"rail",name:["配重门签","Counterweight tag"], supply:"plate",cost:{metal:2},time:5,
+      effect:["每夜先挡一次普通撞门，不消耗撑木。","Block the first ordinary door impact each watch without spending a brace."]},
+    double:{family:"rail",base:"sign",name:["双档门签","Twin-stop tag"],trophy:"tag",cost:{metal:2,wood:1},time:8,
+      effect:["每夜挡两次普通撞门，不消耗撑木。","Block two ordinary door impacts each watch without spending braces."]},
+    repair:{family:"rail",base:"sign",name:["急修标记","Repair chalk"],trophy:"tag",cost:{metal:1,wood:2},time:8,
+      effect:["保留一次挡门；常用制作的修门板尽量多修 10 点。","Keep one free block; standard door patches restore up to 10 more."]},
+    liner:{family:"relay",name:["隔流垫","Arc liner"], supply:"coil",cost:{parts:1,metal:1},time:6,
+      effect:["巡灯人打身上少掉 5 体力；重击屋内防线少扣 3。","Take 5 less damage from the Warden; heavy blows to the inner line deal 3 less."]},
+    hold:{family:"relay",base:"liner",name:["灯火存能","Last-light buffer"],trophy:"relay",cost:{parts:2},time:9,
+      effect:["保留隔流；每夜一次，重击本会打穿内防时留 1 点。","Keep arc protection. Once per watch, a heavy hit that would break the inner line leaves it at 1."]},
+    patch:{family:"relay",base:"liner",name:["备用导流","Bypass relay"],trophy:"relay",cost:{parts:1,metal:2},time:9,
+      effect:["保留隔流；据点每次天亮额外补回 6 点内防。","Keep arc protection; recover 6 extra inner-line durability at each dawn."]}
+  };
+  const word = (pair,lang) => pair[lang==="en"?1:0];
+  const clean = () => ({pack:{},stores:{},gear:{},job:null,seen:{},bounties:{},night:null});
+  function init(s) {
+    if (!s.civic) {
+      s.civic=clean();
+      // A migrated save has already emptied these cabinets; no second search
+      // or new scavenging credit. Grant each old part to the bag once.
+      for (const site of ["home","clinic","garage"])
+        s.sites[site]?.looted.forEach((opened,i)=>{if(opened) collect(s,site,i);});
+    }
+    return s.civic;
+  }
+  function valid(s) {
+    const c=s.civic, own=(o,k)=>Object.hasOwn(o,k);
+    if (c==null) return true;
+    const record=o=>o && typeof o==="object" && !Array.isArray(o);
+    const n=v=>Number.isSafeInteger(v) && v>=0;
+    const counts=(o,keys)=>record(o) && Object.entries(o).every(([k,v])=>own(keys,k) && n(v));
+    if (!record(c) || !counts(c.pack,items) || !record(c.stores) || !Object.entries(c.stores).every(
+      ([id,bin])=>own(s.sites,id) && counts(bin,items))) return false;
+    if (!record(c.gear) || !Object.entries(c.gear).every(([f,id])=>own(plans,id) && plans[id].family===f)) return false;
+    if (!record(c.seen) || !Object.entries(c.seen).every(([id,v])=>own(salvage,id) && v===true)) return false;
+    if (!record(c.bounties) || !Object.entries(c.bounties).every(([id,v])=>own(bosses,id) && record(v) &&
+        own(s.sites,v.place) && n(v.day) && v.day>0 && typeof v.collected==="boolean")) return false;
+    if (c.night!=null && (!record(c.night) || !n(c.night.day) || (!own(bosses,c.night.boss) && c.night.boss!==null) ||
+        !n(c.night.block) || typeof c.night.cut!=="boolean" || typeof c.night.buffered!=="boolean")) return false;
+    const queued=Object.entries(s.sites).flatMap(([id,site])=>site.queue.filter(j=>j.id==="civic").map(j=>[id,j]));
+    if (c.job==null) return queued.length===0;
+    const j=c.job;
+    if (!record(j) || !own(plans,j.id) || !record(j.charged) || j.charged.key!==special(j.id) ||
+        !counts(j.charged.bag,Street.resources) || !counts(j.charged.store,Street.resources)) return false;
+    return queued.length===1 && queued[0][0]===j.base && queued[0][1].plan===j.id &&
+      Number.isFinite(queued[0][1].left);
+  }
+  function stash(s, site=s.base) { return init(s).stores[site] || {}; }
+  function add(stock,k,n=1) { stock[k]=(stock[k] || 0)+n; }
+  function collect(s,place,index) {
+    const id=place+":"+index, source=salvage[id], civic=init(s);
+    if (!source || civic.seen[id]) return "";
+    civic.seen[id]=true;
+    add(civic.pack,source);
+    return items[source][0]+" ×1";
+  }
+  function deposit(s) {
+    const c=init(s), pack=c.pack;
+    if (!Object.values(pack).some(n=>n>0)) return false;
+    const bin=c.stores[s.base] ??= {};
+    for (const [k,n] of Object.entries(pack)) if (n>0) add(bin,k,n);
+    c.pack={};
+    return true;
+  }
+  function reclaim(s) {
+    if (s.place===s.base || Street.outdoor(s.place) || s.phase!=="day") return false;
+    const p=stash(s,s.place), c=init(s);
+    if (!Object.values(p).some(n=>n>0)) return false;
+    for (const [k,n] of Object.entries(p)) if(n>0) add(c.pack,k,n);
+    delete c.stores[s.place];
+    return true;
+  }
+  function waiting(s) {
+    return Object.entries(init(s).bounties).filter(([,b])=>!b.collected && b.place===s.place);
+  }
+  function claim(s) {
+    if (s.phase!=="day" || s.ending) return [];
+    const picked = [];
+    for (const [id,b] of waiting(s)) {
+      const part=bosses[id].drop;
+      b.collected=true;
+      add(s.civic.pack,part);
+      picked.push(part);
+    }
+    return picked;
+  }
+  function availableBoss(s) {
+    if (s.campaign?.mode!=="story" || s.ending) return null;
+    for (const [k,b] of Object.entries(bosses)) if (!s.civic?.bounties[k] && s.campaign.projects[b.work] &&
+        (k==="relay" ? s.campaign.finalArmed && s.day>=15 : s.day===b.day)) return k;
+    return null;
+  }
+  function dusk(s) {
+    const c=init(s);
+    c.night={day:s.day, boss:availableBoss(s), block:0, buffered:false, cut:false};
+  }
+  function night(s) { return s.civic?.night?.day===s.day ? s.civic.night : {}; }
+  function defeat(s,id) {
+    const c=init(s);
+    if (c.bounties[id]) return false;
+    c.bounties[id]={day:s.day,place:s.base,collected:false};
+    return true;
+  }
+  function owns(s,family) {
+    return Object.hasOwn(s.civic?.gear || {},family);
+  }
+  function special(id) {
+    const p=plans[id];
+    return p?.trophy || p?.supply;
+  }
+  function reason(s,id,near) {
+    const p=plans[id], c=init(s), site=s.sites[s.base];
+    if (!p || s.ending) return "本局已结束";
+    if (c.gear[p.family]===id) return "当前等级";
+    if (p.base && c.gear[p.family] && c.gear[p.family]!==p.base) return "这条分支已锁定";
+    if (!p.base && owns(s,p.family)) return "已经升过";
+    if (p.base && c.gear[p.family]!==p.base) return "先完成基础装备";
+    if (!p.base && (s.campaign ? !s.campaign.projects[bosses[p.family].work] : s.day<2))
+      return "基础图纸尚未解锁";
+    if (!near) return "需返回据点";
+    if (c.job || site.queue.some(j=>j.id==="civic")) return "已有改装在制作";
+    if (site.queue.length>=3) return "队列已满";
+    if (!stash(s)[special(id)]) return "需把专用旧件入仓";
+    return Object.entries(p.cost).some(([k,n])=>Gear.available(s,site,k)<n) ? "材料不足" : "";
+  }
+  function order(s,id,near) {
+    if (reason(s,id,near)) return false;
+    const p=plans[id], site=s.sites[s.base], key=special(id), charged={bag:{},store:{},key};
+    for (const [k,n] of Object.entries(p.cost)) {
+      charged.store[k]=Math.min(site.materials[k] || 0,n);
+      charged.bag[k]=n-charged.store[k];
+    }
+    Gear.pay(s,site,p.cost);
+    stash(s)[key]--;
+    site.queue.push({id:"civic",plan:id,left:p.time});
+    s.civic.job={id,base:s.base,charged};
+    return true;
+  }
+  function cancel(s,near) {
+    const c=init(s), job=c.job;
+    if (!near || s.ending || !job || job.base!==s.base) return false;
+    const site=s.sites[job.base], i=site.queue.findIndex(j=>j.id==="civic" && j.plan===job.id);
+    if (i<0) return false;
+    const {bag,store,key}=job.charged;
+    site.queue.splice(i,1);
+    for (const [k,n] of Object.entries(bag)) add(s.bag,k,n);
+    for (const [k,n] of Object.entries(store)) add(site.materials,k,n);
+    add(c.stores[job.base] ??= {},key);
+    c.job=null;
+    return true;
+  }
+  function finish(s,site,id) {
+    const c=init(s);
+    if (c.job?.base!==site || c.job.id!==id || !plans[id]) return false;
+    c.gear[plans[id].family]=id;
+    c.job=null;
+    return true;
+  }
+  function block(s) {
+    const n=night(s), gear=s.civic?.gear.rail;
+    if (!gear || n.day!==s.day || n.block>=(gear==="double"?2:1)) return false;
+    n.block++;
+    return true;
+  }
+  function coreDamage(s,n) {
+    let lost=owns(s,"relay") ? Math.max(0,n-3) : n;
+    const nightState=night(s), core=s.sites[s.base].core;
+    if (s.civic?.gear.relay==="hold" && nightState.day===s.day && !nightState.buffered && lost>=core && core>0) {
+      nightState.buffered=true;
+      lost=core-1;
+    }
+    return lost;
+  }
+  return { bosses,items,plans,salvage,word,init,valid,stash,collect,deposit,reclaim,waiting,claim,availableBoss,dusk,night,
+    defeat,owns,special,reason,order,cancel,finish,block,coreDamage };
 })();

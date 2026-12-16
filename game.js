@@ -13,12 +13,32 @@
     D = S.dist;
   const gateUnloadSeconds=V.actions.find(a=>a.id==="unload").seconds;
   const desktopPointer = native ? null : window.matchMedia("(pointer: fine)");
+  const namedWatchMedia = native ? null : window.matchMedia("(max-width: 690px)");
   const sceneZoom = {street:1, indoors:1};
   const zoomGroup = place => S.outdoor(place) ? "street" : "indoors";
   const preferredZoom = place => desktopPointer?.matches ? sceneZoom[zoomGroup(place)] : 1;
   const dayWord = day => ["", "一", "二", "三"][day] || String(day);
   const dayName = day => "第"+dayWord(day)+"轮";
-  function storedValue(key) { try { return localStorage.getItem(key); } catch { return null; } }
+  // A refused read is not an empty slot. Never let a temporary session write
+  // over a save it could not inspect, even if writes happen to work later.
+  let storageUnreadable = false;
+  function storedValue(key) {
+    try { return localStorage.getItem(key); }
+    catch { storageUnreadable = true; return null; }
+  }
+  function storageReady() {
+    if (storageUnreadable) return false;
+    // The probe never touches an existing key. It does not guarantee that
+    // the browser will have space for a full save later.
+    const probe=K+".probe."+Date.now()+"."+Math.random().toString(36).slice(2);
+    if (storedValue(probe)!==null || storageUnreadable) return false;
+    try {
+      localStorage.setItem(probe,"1");
+      const ok=storedValue(probe)==="1";
+      localStorage.removeItem(probe);
+      return ok;
+    } catch { return false; }
+  }
   S.setEdition(storedValue(K+".edition"));
   if (typeof GameText!=="undefined") GameText.setDaylight(S.daylight());
   const slots = {classic:storedValue(K)!==null,campaign:storedValue(campaignKey)!==null};
@@ -63,6 +83,18 @@
     try {
       const data = JSON.parse(raw);
       if (!data) return null;
+      // These subobjects are dereferenced while drawing the first frame.
+      // Legacy saves may omit entire optional systems; keep their migrations.
+      const record=v=>v && typeof v==="object" && !Array.isArray(v);
+      const {block,survival,campaign}=data;
+      if (block!=null && (!record(block.people) || !record(block.piles) ||
+          !Array.isArray(block.history) || !Array.isArray(block.events) ||
+          Object.keys(H.homes).some(id=>!record(block.people[id])))) return null;
+      if (survival!=null && (!Array.isArray(survival.lots) || !record(survival.diet) ||
+          survival.lots.some(lot=>!record(lot) || typeof lot.kind!=="string"))) return null;
+      if (campaign!=null && (!record(campaign.projects) || !record(campaign.delivered) ||
+          ["water","freight","power"].some(id=>typeof campaign.projects[id]!=="boolean" ||
+            !record(campaign.delivered[id])))) return null;
       data.citySeed = City.seedValue(data.citySeed);
       data.cityVisits ??= {};
       data.cityHazards ??= {};
@@ -99,6 +131,7 @@
         if (!S.building(id) || (id.startsWith("city-") && !City.valid(id,data.citySeed)) ||
             !Array.isArray(site.queue) || !Array.isArray(site.looted)) return null;
       }
+      if (!Civic.valid(data)) return null;
       // Old journals contain authored text. Personal map labels are stored separately.
       const oldCopy = text => typeof text === "string" ? text
         .replace(/^第\s*(\d+)\s*天/, "第 $1 轮")
@@ -147,6 +180,10 @@
     mapSelection = null,
     placeContext = null,
     mapMessage = "";
+  const civicEnabled=!native || native.civicQA===true;
+  const uiLang=()=>typeof GameText==="undefined" ? "zh-Hans" : GameText.language();
+  const civicText=pair=>Civic.word(pair,uiLang());
+  if(civicEnabled) Civic.init(s);
   S.setCity(s.citySeed);
   let time = 0,
     last = 0,
@@ -166,7 +203,7 @@
     introTimer = 0,
     lastRail = "",
     lastMarker = "",
-    availableSave = true;
+    availableSave = native || storageReady();
   let muted = true,
     audio = null,
     watchSound = null;
@@ -265,6 +302,7 @@
   }
   if (!s.started && s.phase === "day" && !s.enemies.length) sleepFoes();
   function save() {
+    if (storageUnreadable) { availableSave=false; return; }
     try {
       const guide=guideTarget();
       let data=s;
@@ -1001,6 +1039,8 @@
     if (kind!=="food") s.bag[kind] += count;
     else s.field.tins++;
     const finds=Survival.collect(s,site,index);
+    const salvage=civicEnabled ? Civic.collect(s,site,index) : "";
+    if (salvage) finds.push(salvage);
     const bonus=Gear.cabinetBonus(s,site,index);
     if (bonus) finds.push(bonus);
     const extra=finds.length ? " · "+finds.join(" · ") : "";
@@ -1754,6 +1794,7 @@
   function checkpoint() {
     if (!s.campaign || s.ending || s.phase!=="day") return;
     latestDawn={city:s.citySeed,day:s.day,save:JSON.stringify(s)};
+    if (storageUnreadable) return;
     try { localStorage.setItem(campaignKey+".dawn",latestDawn.save); } catch {}
   }
   function outcomeText() {
@@ -1893,6 +1934,7 @@
     s.elapsed = 0;
     s.nightBase = s.base;
     H.dusk(s);
+    if (civicEnabled) Civic.dusk(s);
     s.waveIndex = 0;
     s.watchPattern = 2;
     s.nextSpawn = S.waveTimes(s)[0];
@@ -1918,8 +1960,22 @@
     save();
     renderUI(true);
   }
+  function sealNamedWatch(held) {
+    if (!civicEnabled) return;
+    const id=Civic.night(s).boss;
+    const w=s.block.history.at(-1);
+    if (!id || !w || w.day!==s.day || w.civic) return;
+    const downed=s.civic.bounties[id]?.day===s.day;
+    w.civic={id,result:downed ? "repelled" : held ? "held" : "lost"};
+    if(held && !downed) {
+      const title=civicText(Civic.bosses[id].name);
+      log(uiLang()==="en" ? "Held the watch; "+title+" withdrew. No rare salvage." :
+        "守住了，但"+title+"未被击退。没有稀有遗留件。");
+    }
+  }
   function morning() {
     const night = s.day;
+    sealNamedWatch(true);
     H.closeWatch(s);
     s.survived = night;
     if (!S.daylight()) playWatch("allClear", .63);
@@ -1927,6 +1983,7 @@
       s.campaign.outcome=H.endingKind(s);
       s.campaign.completedDay=night;
       finish("won");
+      if (storageUnreadable) return;
       try { localStorage.setItem(campaignKey+".ending", JSON.stringify(s)); } catch {}
       return;
     }
@@ -1942,7 +1999,7 @@
     H.dawn(s);
     s.p.hp = Math.min(100, s.p.hp + Survival.clearWatch(s));
     const site = s.sites[s.base];
-    site.core = Math.min(Gear.coreMax[site.levels.wall-1], site.core + 12);
+    site.core = Math.min(Gear.coreMax[site.levels.wall-1], site.core + (civicEnabled && s.civic.gear.relay==="patch" ? 18 : 12));
     s.enemies = [];
     sleepFoes();
     clearMotion();
@@ -1958,7 +2015,7 @@
     if (!native && s.campaign?.mode==="story" && [4,8,12].includes(s.day)) open("chapter");
   }
   function finish(result) {
-    if (s.phase === "night") H.closeWatch(s);
+    if (s.phase === "night") { sealNamedWatch(result==="won"); H.closeWatch(s); }
     s.ending = result;
     pendingBoltImpact = null;
     clearMotion();
@@ -1998,8 +2055,25 @@
     toast(r.name + "已排入工作台");
     renderUI(true);
   }
-  const jobName = j => j.id === "upgrade" ? Gear.name(j.family,j.tier) : S.recipes[j.id].name;
-  const jobTime = j => j.id === "upgrade" ? Gear.time(j.family,j.tier) : S.recipes[j.id].duration;
+  const jobName = j => j.id === "civic" ? civicText(Civic.plans[j.plan]?.name || ["街坊改装","Street retrofit"]) :
+    j.id === "upgrade" ? Gear.name(j.family,j.tier) : S.recipes[j.id].name;
+  const jobTime = j => j.id === "civic" ? Civic.plans[j.plan]?.time || 1 :
+    j.id === "upgrade" ? Gear.time(j.family,j.tier) : S.recipes[j.id].duration;
+  function civicAction(id) {
+    if (!civicEnabled || paused || s.ending) return false;
+    let msg;
+    if (id==="deposit" && baseNear() && Civic.deposit(s)) msg="专用旧件入仓";
+    if (id==="reclaim" && Civic.reclaim(s)) msg="取回旧据点专用旧件";
+    if (id==="claim") {
+      const parts=Civic.claim(s);
+      if(parts.length) msg="收回守夜遗留件 · "+parts.map(k=>civicText(Civic.items[k])).join("、");
+    }
+    if (id==="cancel" && Civic.cancel(s,baseNear())) msg="改装取消，分别退回原仓和背包";
+    if (Object.hasOwn(Civic.plans,id) && Civic.order(s,id,baseNear())) msg=civicText(Civic.plans[id].name)+" · "+(uiLang()==="en"?"queued":"已排入工作台");
+    if (!msg) return false;
+    awake(); log(msg); toast(msg); save(); renderUI(true);
+    return true;
+  }
   function pickUpGear(site) {
     const picked = Gear.collect(s,site);
     for (const [id,{bench,pack}] of Object.entries(vehicleSupplies)) {
@@ -2041,8 +2115,10 @@
       if (j.id === "board") {
         // Already-paid older jobs retain their promised increase.
         if (!j.repairOnly) site.max = Math.max(site.max, Math.min(190, site.max + 8));
-        site.hp = Math.min(site.max, site.hp + 32);
+        site.hp = Math.min(site.max, site.hp + (civicEnabled && s.civic.gear.rail==="repair" ? 42 : 32));
+        if (civicEnabled && s.civic.gear.rail==="repair") log("急修标记 · 多修最多 10 点门耐久");
       }
+      if (j.id === "civic") Civic.finish(s,id,j.plan);
       if (j.id === "lamp") { site.lamp = true; site.levels.lamp = 1; }
       if (j.id === "dressing") site.kits++;
       if (j.id === "bow") {
@@ -2124,13 +2200,15 @@
     if (!baseNear() || site.kits < 1) return;
     site.kits--;
     awake();
-    s.p.hp = Math.min(100, s.p.hp + 32);
-    thought(s.p.x, s.p.y, "+32");
+    const amount=civicEnabled && s.civic.gear.pump==="med" ? 40 : 32;
+    s.p.hp = Math.min(100, s.p.hp + amount);
+    thought(s.p.x, s.p.y, "+"+amount);
     play(405, 0.14);
     save();
     renderUI(true);
   }
   function arrivingFoe(i) {
+    if (civicEnabled && i===6 && (s.phase==="day" ? Civic.availableBoss(s) : Civic.night(s).boss)) return "heavy";
     const kind=S.waveKind(s,i);
     return kind!=="heavy" && Rebuild.nightPower(s)==="street" && i%5===4 ? "diverted" : kind;
   }
@@ -2141,8 +2219,11 @@
       toast("街灯引走了一只感染者");
       return;
     }
-    const hp = elite ? S.bruteHealth(s) : fast ? 2 : 3;
+    const boss=civicEnabled && i===6 ? Civic.night(s).boss : null;
+    const info=Civic.bosses[boss];
+    const hp = info ? info.hp : elite ? S.bruteHealth(s) : fast ? 2 : 3;
     s.enemies.push({
+      ...(info ? {boss, pulses:0, diverted:false, waits:0, answerCd:0} : {}),
       id: ++s.serial,
       place: "street",
       ...S.nightSpawn(i, elite ? S.building(s.base) : null,s.base),
@@ -2155,7 +2236,10 @@
       speed: elite ? 0.97 : fast ? 1.62 : 0.94 + Math.min(7,s.day) * 0.085,
       cd: 0.4,
     });
-    if (elite) {
+    if (info) {
+      const label=civicText(info.name)+" · "+civicText(info.origin);
+      toast(label); log(label+" · "+civicText(info.entrance)); save();
+    } else if (elite) {
       toast("重躯出现 · 据点即将承受重击");
       log("发现重躯");
     }
@@ -2195,6 +2279,12 @@
     return null;
   }
   function strike(e, amt, source = "player", counter = false) {
+    const info=civicEnabled ? Civic.bosses[e.boss] : null;
+    if (info && !e.recovery) {
+      // Wearing it down is possible, but a clean counter is much faster.
+      amt=e.boss==="rail" ? 0 : Math.min(1,amt);
+      if (!amt) return contactPoint(e) || e;
+    }
     e.hp -= amt;
     e.sleep = false;
     const point = contactPoint(e) || e;
@@ -2230,7 +2320,13 @@
       if (e.relayOwner) H.stopRelayFoe(s,e);
       s.foeCount++;
       s.enemies = s.enemies.filter((n) => n.id !== e.id);
-      if (e.elite) {
+      if (info && Civic.defeat(s,e.boss)) {
+        const title=civicText(info.name);
+        const msg=uiLang()==="en" ? title+" repelled. Recover salvage at this shelter after dawn." :
+          title+"已击退 · 天亮后在这座据点回收遗留件";
+        log(msg); toast(msg);
+        save(); // reward, removed enemy and hit credit share one primary write
+      } else if (e.elite) {
         toast("重躯已击退");
         log("击退重躯");
       }
@@ -2332,11 +2428,12 @@
       renderUI();
     }
   }
-  const hitNames = { bite:"感染者咬伤", runner:"快袭感染者咬伤", slam:"重躯砸击", porter:"搬运工追击" };
+  const hitNames = { bite:"感染者咬伤", runner:"快袭感染者咬伤", slam:"重躯砸击", porter:"搬运工追击",pump:"倒灌水锤",rail:"空车推撞",relay:"连段余电" };
   function hurt(n, origin, kind, resident) {
     if (hurtCD > 0 || s.ending) return;
     if (s.campaign?.gateShift?.working) endGateShift("danger");
     hurtCD = 0.78;
+    if (kind==="bite" && civicEnabled && s.phase==="night" && s.civic.gear.pump==="seal" && !origin.fast) n=Math.max(1,n-2);
     if (kind==="bite") {
       if (origin.fast) kind="runner";
       const first=!s.survival.exposure;
@@ -2432,7 +2529,7 @@
         if (damage) damageGate(site,target,damage,true);
         else gateFeedback(target,"gate-block",{label:"门撑挡下重击",heavy:true});
       }
-      if (!outside) site.core = Math.max(0, site.core - S.heavyAttack.coreDamage);
+      if (!outside) site.core = Math.max(0, site.core - (civicEnabled ? Civic.coreDamage(s,S.heavyAttack.coreDamage) : S.heavyAttack.coreDamage));
       for (const place of ["street", s.base]) {
         const point = S.slamPoint(s.base, e.place, place);
         if (point) combatCue("slam", { ...point, place }, 0.56, { braced });
@@ -2448,6 +2545,101 @@
       playNearby({ ...impact, place: s.place }, "warning", 0.76);
     } else if (!arrived && !e.windup && !e.recovery) pursue(e, target, dt, false);
     if (action) renderUI();
+  }
+  function bossNear() {
+    return s.place===s.base || s.place==="street" && D(s.p,S.gate(s.base,3.64))<2.8;
+  }
+  function civicIntent(e) {
+    if (e.recovery>0) return civicText({
+      pump:["水势退了 · 回门边反击","Water receding · Return and strike"],
+      rail:["车门偏开 · 现在反击","Shield aside · Strike now"],
+      relay:["余电已消 · 现在反击","Current gone · Strike now"]
+    }[e.boss]);
+    if (e.windup>0) {
+      if (e.boss==="pump") return civicText(["水囊鼓起 · 退到圈外","Tank swelling · Leave the ring"]);
+      if (e.boss==="rail") return e.diverted
+        ? civicText(["牌已翻 · 等车门偏开","Signal flipped · Wait for the turn"])
+        : civicText(["车门扣紧 · 翻牌骗开","Shield locked · Flip the signal"]);
+      return e.pulses===1
+        ? civicText(["第 2 道余电 · 别提前回门边","Arc 2 of 2 · Stay back"])
+        : civicText(["第 1 道余电 · 断电或连躲两次","Arc 1 of 2 · Cut power or dodge twice"]);
+    }
+    return civicText(Civic.bosses[e.boss].entrance);
+  }
+  function bossResponse() {
+    if (!civicEnabled || s.ending || paused || !bossNear() || V.driver(s)) return false;
+    const e=s.enemies.find(e=>Civic.bosses[e.boss] && e.windup>0);
+    if (!e) return false;
+    if (e.boss==="pump") {
+      const impact=S.slamPoint(s.base,e.place,s.place);
+      const spot=impact && [[1.18,2.5],[2.24,2.9],[4.2,3.55],[3.3,3.1]]
+        .map(([x,y])=>S.outdoor(s.place)?{ x:impact.x+x-2.24,y:impact.y+2.9-y }:{x,y})
+        .filter(point=>D(point,impact)>Civic.bosses.pump.reach+.16 && S.walkable(s.place,point.x,point.y) &&
+          S.path(s.place,s.p,point).length)
+        .sort((a,b)=>D(s.p,a)-D(s.p,b))[0];
+      if (!spot) return false;
+      keys.delete("Guard"); keys.delete("Space"); go(spot);
+    } else if (e.boss==="rail") {
+      if (e.diverted) return false;
+      e.diverted=true;
+      log("翻了信号牌，空车长转头");
+    } else {
+      const p=Civic.night(s);
+      if (p.day!==s.day || p.cut) return false;
+      p.cut=true;
+      e.windup=0; e.recovery=5.2;
+      log("切断支路，今晚暂失分配电力");
+      toast("已断开支路 · 今夜失去分配电力");
+    }
+    save(); renderUI(true);
+    return true;
+  }
+  function civicTurn(e,site,dt) {
+    const b=Civic.bosses[e.boss], outside=S.outdoor(e.place);
+    if (e.recovery>0) { e.recovery=Math.max(0,e.recovery-dt); return; }
+    const target=S.slamPoint(s.base,e.place,e.place);
+    if (e.windup>0) {
+      e.windup=Math.max(0,e.windup-dt);
+      if (e.windup) return;
+      const redirected=e.boss==="rail" && e.diverted;
+      const inside=S.slamPoint(s.base,e.place,s.place);
+      const second=e.boss==="relay" && e.pulses>0;
+      if (e.boss==="relay" && !second && !Civic.night(s).cut) {
+        e.pulses=1; e.windup=1.4;
+      } else {
+        e.pulses=0;
+        // A correctly set signal opens a long rail counter; guessing wrong
+        // costs the door and leaves only a short chance before it braces.
+        e.recovery=e.boss==="rail" && !redirected ? 0.95 : b.recover;
+      }
+      if (redirected) { toast(civicIntent(e)); save(); return; }
+      const doorDamage=e.boss==="pump" ? 12 : e.boss==="rail" ? 27 : second ? 14 : 8;
+      const coreDamage=e.boss==="pump" ? 9 : e.boss==="rail" ? 17 : second ? 14 : 9;
+      if (outside && site.hp>0) {
+        const absorbed=site.brace==="armed" ? Gear.absorption[site.levels.brace-1] : 0;
+        if (absorbed) {
+          site.brace="spent"; site.braceAbsorbed+=Math.min(absorbed,doorDamage);
+        }
+        if (doorDamage>absorbed) damageGate(site,target,doorDamage-absorbed,true);
+        else gateFeedback(target,"gate-block",{label:"门撑挡下重击",heavy:true});
+      }
+      if (!outside) site.core=Math.max(0,site.core-Civic.coreDamage(s,coreDamage));
+      if (inside) {
+        combatCue("slam",{...inside,place:s.place},.58,{});
+        playNearby({...inside,place:s.place},"slam",.78);
+        const reduction=(e.boss==="pump" && Civic.owns(s,"pump")) || (e.boss==="relay" && Civic.owns(s,"relay")) ? 5 : 0;
+        if (D(s.p,inside)<=b.reach) hurt((e.boss==="rail" ? 20 : e.boss==="relay" ? second ? 21 : 12 : 16)-reduction,inside,e.boss);
+      }
+      if (!site.core && !s.ending) loseShelter();
+      if (!s.ending) toast(civicIntent(e));
+      save();
+      return;
+    }
+    if (D(e,target)>.34) pursue(e,target,dt,false,e.speed);
+    else if (!outside || site.hp>0) {
+      e.diverted=false; e.pulses=0; e.windup=b.warn;
+      toast(civicIntent(e)); save();
+    }
   }
   function hearEngine(car) {
     const radius=V.noiseRadius(car);
@@ -2533,7 +2725,8 @@
         if (e.elite) toast("重躯已破门 · 保护屋内防线");
       }
       if (e.elite) {
-        heavyTurn(e, site, dt);
+        if (civicEnabled && Civic.bosses[e.boss]) civicTurn(e,site,dt);
+        else heavyTurn(e, site, dt);
         continue;
       }
       if (e.place === approach) {
@@ -2558,6 +2751,10 @@
             s.aid.hitsBlocked++;
             gateFeedback(door, "gate-block", { label: "护板挡下" });
             if (!site.panelHits) log("备用护板挡下最后一次撞门");
+            save();
+          } else if (civicEnabled && Civic.block(s)) {
+            gateFeedback(door,"gate-block",{label:"配重门签挡下"});
+            toast("配重门签挡下 · 本次未用撑木");
             save();
           } else if (H.absorb(s, "player")) {
             gateFeedback(door, "gate-block", { label: "撑木挡下" });
@@ -2781,6 +2978,8 @@
       const guide=guideTarget();
       const drivingHome=drivingCargoHome(guide);
       const heavy=drivingHome && !baseNear() ? null : s.enemies.find(e=>e.elite);
+      const named=civicEnabled && heavy && Civic.bosses[heavy.boss];
+      if (named) return [civicText(named.name),heavy.windup>0 || heavy.recovery>0 ? civicIntent(heavy) : civicText(named.brief)];
       if (heavy?.windup > 0) return ["避开重躯的砸击", "走到警戒圈外。等它砸下，回到门口反击。"];
       if (heavy?.recovery > 0) return ["抓住收招空档", "靠近挥击，命中重躯可造成双倍伤害。"];
       const call=Rebuild.relayView(s);
@@ -3081,7 +3280,7 @@
       '<span><strong>街区重建手记</strong><small>'+escapeHTML(Rebuild.view(s).lights)+'</small></span>'+icon("arrow")+'</button>'+
       (s.phase==="night" && s.sites[s.base].hp<=0 ? '<button class="primary" data-evacuate>撤到附近空屋</button>' : '')+'</section>' : "";
     if (step || firstTimberRun()) return obj + ledger + refuge + bag + team + chapter + patrolHTML() + transportPanel + find;
-    return chapter + obj + transportPanel + patrolHTML() + find + ledger + refuge + bag + team;
+    return chapter + obj + civicArrivalHTML() + transportPanel + patrolHTML() + find + ledger + refuge + bag + team;
   }
   const familyIds = Object.keys(Gear.families);
   const costText = cost => Object.entries(cost).map(([k,n]) => S.resources[k].name + " ×" + n).join("、");
@@ -3148,6 +3347,127 @@
         gearArt(id,i+1)+'<span><small>'+(i+1)+' 级</small><strong>'+n+'</strong><span>'+Gear.effect(s,site,id,i+1)+'</span><span class="ingredients">'+
         materials(id,i+1,false)+'</span></span></button>').join("")+'</div>';
   }
+  const bagLine=stock=>Object.entries(stock).filter(([k,n])=>Civic.items[k] && n>0)
+    .map(([k,n])=>civicText(Civic.items[k])+" ×"+n).join(" · ");
+  function civicArrivalHTML() {
+    if (!civicEnabled || s.ending || s.phase!=="day") return "";
+    const parts=Civic.waiting(s).map(([id])=>civicText(Civic.items[Civic.bosses[id].drop])).join(" · ");
+    const old=s.place!==s.base && !S.outdoor(s.place) && bagLine(Civic.stash(s,s.place));
+    const previous=lastNamedWatch();
+    const result=previous?.day===s.day-1 ? '<section class="civic-notice"><strong>昨夜回执</strong><p>'+
+      namedWatchResult(previous)+'</p></section>' : "";
+    return result+(parts ? '<section class="civic-notice"><strong>守夜遗留件</strong><p>'+parts+
+      '</p><button class="small-act" data-civic="claim">回收遗留件</button></section>' : "")+
+      (old ? '<section class="civic-notice"><strong>旧据点仓库</strong><p>'+old+
+      '</p><button class="small-act" data-civic="reclaim">取回旧据点专用旧件</button></section>' : "");
+  }
+  let civicWorkbenchOpen=false, civicFamily="pump";
+  const civicFamilies = {
+    pump:{tab:["泵站","Pump"],icon:"water"},
+    rail:{tab:["货站","Freight"],icon:"truck"},
+    relay:{tab:["变电所","Power"],icon:"lamp"}
+  };
+  const retrofitText=(zh,en)=>escapeHTML(uiLang()==="en" ? en : zh);
+  const retrofitPlace=id=>GameText.text(S.building(id).name);
+  function retrofitHint(id,plan,key,bin,site) {
+    const c=s.civic, boss=Civic.bosses[plan.family], t=retrofitText;
+    if (c.gear[plan.family] && (c.gear[plan.family]===id || c.gear[plan.family]!==plan.base)) return "";
+    if (!bin[key]) {
+      const part=civicText(Civic.items[key]);
+      if (c.pack[key]) return t(part+"在背包：带回据点，点「专用旧件入仓」。",part+" is in your pack. Return and choose “Store salvage parts”.");
+      const old=Object.keys(c.stores).find(place=>place!==s.base && c.stores[place][key]>0);
+      if (old) {
+        const place=retrofitPlace(old);
+        return t(part+"在"+place+"的旧仓。白天回原址取，再带回当前仓。",part+" is in your old store at "+place+". Retrieve it there by day, then store it at your current shelter.");
+      }
+      if (plan.trophy) {
+        const bounty=c.bounties[plan.family];
+        if (bounty && !bounty.collected) {
+          const place=retrofitPlace(bounty.place);
+          return t("去"+place+"回收"+part+"，再带回当前仓。","Recover "+part+" at "+place+" and bring it back to your current store.");
+        }
+        if (bounty?.collected) return t("这件遗留件已经领过，不会再次掉落。","This trophy has already been recovered. It cannot drop again.");
+        if (!s.campaign) return t("稀有遗留件只在「街区重建」出现；三轮围城可做基础改装。","Rare salvage only drops in Rebuild; the 3-cycle siege has basic retrofits.");
+        if ((boss.day && s.day>boss.day) || s.campaign.mode==="endless")
+          return t("这座城错过了该遗留件，无法补领。","This city missed the drop. There is no second chance to claim it.");
+        if (plan.family==="relay")
+          return t("击退终夜威胁，结局选「留在原城续守」，再回原据点领。","Repel the final watch threat, stay in this city after the ending, then recover the part at the original shelter.");
+        return t("设施接通后留意守夜预警：击退才有遗留件，天亮回当夜据点领。","After reconnecting the facility, watch the night warning. Repel rather than just survive, then claim at that shelter after dawn.");
+      }
+      const from=Object.entries(Civic.salvage).find(([spot,item])=>{
+        const [place,index]=spot.split(":");
+        return item===key && !c.seen[spot] && s.sites[place] && !s.sites[place].looted[index];
+      });
+      if (from) {
+        const [place,index]=from[0].split(":");
+        const spot=retrofitPlace(place)+" · "+GameText.text(S.building(place).loot[index][0]);
+        return t("下一处线索：白天搜 "+spot+"。","Next lead: search "+spot+" by day.");
+      }
+      return t("已知的柜子已搜完；改用手上或旧仓的旧件。","Known cabinets are already searched. Check carried parts or a previous shelter.");
+    }
+    const material=Object.entries(plan.cost).find(([k,n])=>Gear.available(s,site,k)<n)?.[0];
+    if (!material) return "";
+    const crate=S.salvage(s);
+    if (crate?.cargo[material]) {
+      const spot=retrofitPlace(crate.place)+" · "+GameText.text(crate.label);
+      return t("今日备品："+spot+"。","Today's supply: "+spot+".");
+    }
+    const unlockedDepot=s.campaign && V.depots(s).some(({id})=>V.depotStock(s,V.depotAt(s,id))[material]>0);
+    const spot=S.buildings.find(b=>b.loot.some((l,i)=>l[1]===material&&!s.sites[b.id]?.looted[i]));
+    if (spot) {
+      const key=spot.loot.find((l,i)=>l[1]===material&&!s.sites[spot.id]?.looted[i])[0];
+      const lead=retrofitPlace(spot.id)+" · "+GameText.text(key);
+      return t("普通料短缺：白天可搜 "+lead+"。","Missing a standard material: search "+lead+" by day.");
+    }
+    return unlockedDepot
+      ? t("普通料短缺：去城市地图找仍有库存的公共货仓。","Missing a standard material: check stocked public depots on the city map.")
+      : t("普通料短缺：留意清晨出现的备品；配方不消耗撑木。","Missing a standard material: watch for morning supplies. Door braces do not count.");
+  }
+  function retrofitCost(key,need,stored,carried,special=false) {
+    const short=Math.max(0,need-stored-(special?0:carried));
+    const fromStore=Math.min(stored,need), fromPack=special ? 0 : Math.min(carried,need-fromStore);
+    const t=retrofitText, r=special ? {icon:"parts",name:civicText(Civic.items[key])} : S.resources[key];
+    const part=special ? t("专用仓 "+stored+" · 背包 "+carried,"Salvage store "+stored+" · Pack "+carried)
+      : t("仓扣 "+fromStore+" · 包扣 "+fromPack,"Use store "+fromStore+" · pack "+fromPack);
+    return '<li class="'+(short?"civic-short":"")+'" data-material="'+key+'">'+
+      itemCount(r.icon,r.name,"×"+need,short>0)+'<small>'+part+
+      (short ? ' · '+t("缺 "+short,"Short "+short) : '')+'</small></li>';
+  }
+  function civicWorkshopHTML() {
+    if (!civicEnabled || s.day<2) return "";
+    const c=s.civic, near=baseNear(), bin=Civic.stash(s), site=s.sites[s.base], t=retrofitText;
+    const bag=bagLine(c.pack);
+    const rows=id=>{
+      const plan=Civic.plans[id], why=Civic.reason(s,id,near), key=Civic.special(id);
+      const hint=retrofitHint(id,plan,key,bin,site);
+      const label=why==="需把专用旧件入仓" && !c.pack[key] ? t("缺少专用件","Missing salvage part") : why || "确认开工";
+      return '<section class="recipe civic-recipe" data-plan="'+id+'"><div class="metric"><strong>'+escapeHTML(civicText(plan.name))+
+        '</strong>'+icon(civicFamilies[plan.family].icon)+'</div><p>'+escapeHTML(civicText(plan.effect))+'</p>'+
+        '<ul class="civic-costs">'+retrofitCost(key,1,bin[key]||0,c.pack[key]||0,true)+
+        Object.entries(plan.cost).map(([k,n])=>retrofitCost(k,n,site.materials[k]||0,s.bag[k]||0)).join("")+'</ul>'+
+        (hint ? '<p class="civic-lead">'+hint+'</p>' : '')+
+        '<div class="civic-order"><small>'+t(plan.time+" 秒",plan.time+" s")+'</small><button class="small-act" data-civic="'+id+'" '+
+        (why?"disabled":"")+'>'+label+'</button></div></section>';
+    };
+    const familyHTML=Object.entries(civicFamilies).map(([family])=>{
+      const ids=Object.keys(Civic.plans).filter(id=>Civic.plans[id].family===family);
+      const [base,...branches]=ids, trophy=escapeHTML(civicText(Civic.items[Civic.plans[branches[0]].trophy]));
+      const fork=t("完工会用掉 1 件遗留件，并锁住另一支；取消未完工订单可原路退料。","Finishing spends one trophy and locks the other branch. Cancel before completion to get the materials back.");
+      return '<div id="civic-'+family+'" data-retrofit-section="'+family+'"'+(civicFamily===family?'':' hidden')+
+        '><p class="civic-minor"><b>基础改装</b></p>'+rows(base)+
+        '<div class="civic-fork"><p><b>二选一升级</b> · '+trophy+'</p><small>'+fork+'</small></div>'+
+        '<div class="civic-branches">'+branches.map(rows).join("")+'</div></div>';
+    }).join("");
+    return civicArrivalHTML()+'<details class="civic-workshop" id="civicWorkshop" '+(civicWorkbenchOpen?"open":"")+'>'+
+      '<summary>旧件改装'+(bag ? " · 待入仓" : "")+'</summary>'+
+      '<p class="civic-minor">'+t("普通料先扣仓，再扣随身背包；专用件只从当前仓扣。","Standard materials come from the store first, then your pack. Salvage parts must be stored.")+'</p>'+
+      (bag ? '<p class="civic-pack"><b>随身</b> '+bag+'</p><button class="small-act" data-civic="deposit" '+(near?"":"disabled")+'>专用旧件入仓</button>' : "")+
+      (c.job && c.job.base===s.base ? '<button class="small-act" data-civic="cancel" '+(near?"":"disabled")+'>取消并原路退款</button>' : "")+
+      (c.job && c.job.base!==s.base ? '<p class="civic-minor">'+t("订单仍在 "+retrofitPlace(c.job.base)+"，只能在原工作台取消。","Your order is still at "+retrofitPlace(c.job.base)+". Cancel only at that workbench.")+'</p>' : "")+
+      '<div class="civic-family" role="group" aria-label="'+t("选择改装系列","Retrofit family")+'">'+Object.entries(civicFamilies).map(([family,f])=>
+        '<button type="button" data-retrofit-family="'+family+'" aria-controls="civic-'+family+'" aria-pressed="'+(civicFamily===family)+'">'+
+        icon(f.icon)+escapeHTML(civicText(f.tab))+'</button>').join("")+'</div>'+familyHTML+'</details>';
+  }
   function craftHTML() {
     const site = s.sites[s.base],
       near = baseNear();
@@ -3172,7 +3492,7 @@
         )
         .join("");
     }
-    out += "</section>" + workbenchGrades(site) + '<div class="grade-heading standard-craft"><h3>常用制作</h3></div>';
+    out += "</section>" + civicWorkshopHTML() + workbenchGrades(site) + '<div class="grade-heading standard-craft"><h3>常用制作</h3></div>';
     for (const [id, r] of Object.entries(S.recipes)) {
       if (id === "brace" && s.day < 3) continue;
       const graded = id === "lamp" || id === "bow";
@@ -3274,12 +3594,30 @@
     renderMaterialPicker();
     renderQiaoTag();
     const heavy = s.enemies.find((e) => e.elite);
-    $("heavyStatus").hidden = !heavy;
+    const named=heavy && Civic.bosses[heavy.boss];
+    const heavyPanel=$("heavyStatus");
+    const dock=named && namedWatchMedia.matches ? $("namedWatchDock") : $("viewport");
+    if (heavyPanel.parentElement!==dock) {
+      if (dock.id==="viewport") dock.insertBefore(heavyPanel,$("markers"));
+      else dock.append(heavyPanel);
+    }
+    heavyPanel.hidden = !heavy;
+    $("heavyStatus").classList.toggle("civic-boss",!!named);
+    $("heavyStatus").style.setProperty("--boss-color",named?.color || "#e5a477");
+    heavyPanel.dataset.cue=named && heavy.recovery>0 ? "recover" : named && heavy.windup>0 ? "threat" : "approach";
+    $("bossInput").hidden=!named || !heavy.windup || !bossNear() ||
+      (heavy.boss==="rail" && heavy.diverted) || (heavy.boss==="relay" && Civic.night(s).cut);
+    $("bossCost").hidden=$("bossInput").hidden || heavy?.boss!=="relay";
     if (heavy) {
-      const intent = heavy.windup > 0 ? "蓄力 · 退到圈外"
+      const label=named ? civicText(named.name) : GameText.text("重躯");
+      if ($("heavyTitle").textContent!==label) $("heavyTitle").textContent=label;
+      $("heavyLife").setAttribute("aria-label",label);
+      if (named && !$("bossInput").hidden) GameText.setText($("bossInput"),
+        ({pump:"退入内侧",rail:"翻信号牌",relay:"切断支路"})[heavy.boss]);
+      const intent = named ? civicIntent(heavy) : heavy.windup > 0 ? "蓄力 · 退到圈外"
         : heavy.recovery > 0 ? "收招 · 反击伤害翻倍"
         : S.outdoor(heavy.place) ? "正在逼近据点" : "已破门 · 保护防线";
-      if ($("heavyIntent").textContent !== intent) GameText.setText($("heavyIntent"), intent);
+      if ($("heavyIntent").textContent !== GameText.text(intent)) GameText.setText($("heavyIntent"), intent);
       $("heavyLife").max = heavy.max;
       $("heavyLife").value = heavy.hp;
     }
@@ -3343,6 +3681,7 @@
     if (force || lastRail !== html) {
       GameText.setHTML(rail, html);
       lastRail = html;
+      $("civicWorkshop")?.addEventListener("toggle",e=>{civicWorkbenchOpen=e.target.open;});
     }
     if (tab === "craft" && site.queue.length) {
       const job = site.queue[0];
@@ -3849,7 +4188,8 @@
   function watchForecast() {
     const incoming={ordinary:0,fast:0,heavy:0,diverted:0};
     S.waveTimes(s).forEach((_,i)=>incoming[arrivingFoe(i)]++);
-    const threats=[["ordinary","普通感染者"],["fast","快袭感染者"],["heavy","重躯"],["diverted","街灯引开"]];
+    const named=civicEnabled && Civic.bosses[Civic.availableBoss(s)];
+    const threats=[["ordinary","普通感染者"],["fast","快袭感染者"],["heavy",named ? civicText(named.name) : "重躯"],["diverted","街灯引开"]];
     return threats.filter(([id])=>incoming[id]).map(([id,label])=>({id,label,count:incoming[id]}));
   }
   function watchPrepHTML() {
@@ -3861,6 +4201,9 @@
       '<div><dt>'+icon("timber")+'仓内撑木</dt><dd>'+site.stock+'</dd></div></dl>'+
       '<section class="incoming-watch"><h3>预计从街口抵达</h3><ul>'+watchForecast().map(({id,label,count})=>
         '<li>'+icon(id==="diverted" ? "lamp" : id)+'<span>'+label+'</span><b>'+count+'</b></li>').join("")+'</ul></section>'+
+      (civicEnabled && Civic.bosses[Civic.availableBoss(s)] ?
+        '<p class="prep-supplies"><strong>'+civicText(Civic.bosses[Civic.availableBoss(s)].origin)+'</strong><br>'+
+        civicText(Civic.bosses[Civic.availableBoss(s)].brief)+'</p>' : "")+
       '<div class="prep-work"><strong>'+(site.queue.length ? '尸潮中继续制作' : '工作台空闲')+'</strong>'+
       '<button class="text-act" data-modal="prep-workbench">打开工作台</button></div>'+
       (site.queue.length ? '<p>'+site.queue.map(jobName).join(' → ')+'</p>' : '')+
@@ -3902,7 +4245,7 @@
       // A title screen can stay open while another tab repairs either record.
       const changed=()=>localStorage.getItem(key)!==raw ||
         (mode==="campaign" && localStorage.getItem(key+".dawn")!==dawn);
-      if (changed()) return recoveryError(recovery,"changed");
+      if (storageUnreadable || changed()) return recoveryError(recovery,"changed");
       if (!recovery.backup) {
         const prefix=key+".recovery."+Date.now();
         let backup=prefix, i=0;
@@ -3945,7 +4288,8 @@
       const pile=tile.hub && Object.values(H.piles).find(p=>D(s.p,p)<1.5);
       location=pile ? pile.name : !tile.hub ? tile.name : s.p.x<5 ? "西街" : s.p.x<10 ? "诊所门前" : "东街";
     } else location=s.place==="annex" ? H.homes[s.block.inside].room : S.building(s.place).name;
-    if (kind==="slam") tip="重躯抬臂时退出警戒圈，落砸后再靠近。";
+    if (Civic.bosses[kind]) tip=civicText(Civic.bosses[kind].brief);
+    else if (kind==="slam") tip="重躯抬臂时退出警戒圈，落砸后再靠近。";
     else if (kind==="porter") tip="截货后尽快进屋，搬运工会停止追赶。";
     else if (s.phase==="night") tip=S.outdoor(s.place) ? "提前回到门内，隔着门板守住入口。" : "守门时尽早修门，别让感染者冲进屋。";
     else if (location===H.piles.west.name && s.day===1 && s.base==="home") tip="从旧公寓沿外侧绕到木堆，捆好就回家入仓。";
@@ -4002,6 +4346,21 @@
       '<div class="result-links"><button data-modal="ledger">'+watchRecordLabel()+'</button><button data-modal="menu">返回主界面</button></div></div>'+
       '<div class="ending-scene" aria-hidden="true"><img src="'+art+'" alt=""></div></div>';
   }
+  function lastNamedWatch() {
+    return s.block.history.findLast(w=>w.closed && w.civic && Civic.bosses[w.civic.id]);
+  }
+  function namedWatchResult(w) {
+    const b=Civic.bosses[w.civic.id], record=s.civic.bounties[w.civic.id];
+    if(w.civic.result==="repelled")return civicText(b.name)+" · "+GameText.text("已击退")+
+      " · "+civicText(Civic.items[b.drop])+" · "+GameText.text(record?.collected ? "已回收" : "待回收");
+    return civicText(b.name)+" · "+GameText.text(w.civic.result==="held" ? "守住但未击退 · 无稀有遗留件" : "未守住 · 无稀有遗留件");
+  }
+  function namedSalvageSummary() {
+    if (!civicEnabled) return "";
+    const records=s.block.history.filter(w=>w.civic && Civic.bosses[w.civic.id]);
+    return records.length ? '<div class="civic-notice"><strong>具名守夜记录</strong><ul>'+
+      records.map(w=>'<li>'+namedWatchResult(w)+'</li>').join("")+'</ul></div>' : "";
+  }
   function settlementHTML() {
     const won=s.ending==="won", site=s.sites[s.base], place=S.building(s.base).name;
     const stats=[["扛过的尸潮",s.survived+(s.campaign?.mode==="endless" || s.survived>15 ? "" : s.campaign ? " / 15" : " / 3")],["击退感染者",s.foeCount],["搜过容器",s.scavenged],["完成制作",s.crafted]];
@@ -4026,7 +4385,8 @@
       (watch.length ? '<table class="watch-table settlement-watches"><caption>据点守望记录</caption><thead><tr><th>轮次</th><th>据点</th><th>门耐久</th><th>撑木挡击</th></tr></thead><tbody>'+
         watch.map(w=>{const gate=w.gates.player;return '<tr><th scope="row">第'+dayWord(w.day)+'轮</th><td>'+S.building(w.base).name+
           '</td><td>'+gate.hp+' → '+gate.endHp+'</td><td>'+gate.spent+' 次</td></tr>';}).join("")+'</tbody></table>' : "")+
-      (notes.length ? '<ul class="settlement-notes">'+notes.map(note=>'<li>'+note+'</li>').join("")+'</ul>' : "")+
+      namedSalvageSummary()+
+      (notes.length ? '<ul class="settlement-notes">' +notes.map(note=>'<li>'+note+'</li>').join("")+'</ul>' : "")+
       '<div class="result-actions"><button class="secondary" data-modal="ledger">'+watchRecordLabel()+'</button>'+
       '<button class="primary" data-modal="fresh">再走进这条街</button></div>'+
       '<div class="result-links"><button data-modal="back">'+modalBackLabel()+'</button><button data-modal="menu">返回主界面</button></div></section>';
@@ -4387,7 +4747,9 @@
   function prepareRun(run) {
     close();
     fullLog=false;
+    civicWorkbenchOpen=false; civicFamily="pump";
     s = run;
+    if (civicEnabled) Civic.init(s);
     S.setCity(s.citySeed);
     H.initialize(s);
     Gear.initialize(s);
@@ -4526,6 +4888,8 @@
       const hasRun=s.started || !!s.ending, current=$("frontContinue"), fresh=$("frontNew");
       current.hidden=!hasRun;
       $("frontSave").hidden=!hasRun;
+      $("frontStorage").hidden=availableSave && !storageUnreadable;
+      GameText.setText($("frontStorage"),"无法自动存档。刷新或关闭后，本次进度可能丢失。");
       if (hasRun) {
         button(current,s.ending ? "查看结局" : "继续生存",s.ending ? "journal" : "arrow");
         const mode=GameText.text(s.campaign ? "街区重建" : "西岸围城");
@@ -4535,8 +4899,8 @@
         $("frontSave").textContent=mode+" · "+phase+" · "+detail;
       }
       fresh.classList.toggle("front-secondary",hasRun);
-      button(fresh,slots.campaign && !s.campaign ? "继续重建战役" : "开始重建战役","arrow");
-      button($("frontClassic"),slots.classic && (s.campaign || !hasRun) ? "续玩西岸围城" : "西岸围城","door");
+      button(fresh,slots.campaign && !s.campaign ? "继续重建战役" : "街区重建 · 15 轮起","arrow");
+      button($("frontClassic"),slots.classic && (s.campaign || !hasRun) ? "续玩西岸围城" : "西岸围城 · 3 轮","door");
       (hasRun ? current : fresh).focus({preventScroll:true});
     }
     if (view==="intro") {
@@ -4624,6 +4988,10 @@
           totalNights:s.campaign?.mode==="endless" ? 0 : s.campaign ? 15 : 3,
           continued:s.campaign?.mode==="endless",outcome:s.campaign?.outcome || null,outcomeText:outcomeText(),outcomeStory:outcomeStory(),
           completedDay:s.campaign?.completedDay || 0,hasClassic:slots.classic,hasCampaign:slots.campaign,
+          civicBoss:s.enemies.find(e=>Civic.bosses[e.boss])?.boss || null,
+          civicTell:s.enemies.filter(e=>Civic.bosses[e.boss]).map(e=>({
+            id:e.boss,windup:e.windup || 0,recovery:e.recovery || 0,
+            answered:e.diverted || (e.boss==="relay" && Civic.night(s).cut)}))[0] || null,
           day:s.day, night:onWatch, alive:s.started, ending:s.ending, place, base:S.building(s.base).name,
           mutation:Math.ceil(s.survival.mutation), exposure:s.survival.exposure, cabinetReading:cabinetReading(nearest()),
           clock:streetClock(s.day,s.phase,s.elapsed), seconds:Math.ceil(Math.max(0,(onWatch ? S.nightLength(s) : S.dayLength(s))-s.elapsed)),
@@ -4738,6 +5106,8 @@
           case "outerWalk": walkOuterStreet(); break;
           case "night": beginNight(); break;
           case "craft": craft(arg); break;
+          case "civic": civicAction(arg); break;
+          case "bossResponse": bossResponse(); break;
           case "upgrade": if (Gear.families[arg]) orderGrade(arg,extra); break;
           case "join": recruit(); break;
           case "move": moveBase(); break;
@@ -5013,12 +5383,23 @@
       if (S.canCallRadio(s)) open("radio");
       else if (s.place !== s.base) goHome();
     }
+    if (b.dataset.retrofitFamily && Object.hasOwn(civicFamilies,b.dataset.retrofitFamily)) {
+      civicFamily=b.dataset.retrofitFamily;
+      for (const f of rail.querySelectorAll("[data-retrofit-family]"))
+        f.setAttribute("aria-pressed",String(f.dataset.retrofitFamily===civicFamily));
+      for (const group of rail.querySelectorAll("[data-retrofit-section]"))
+        group.hidden=group.dataset.retrofitSection!==civicFamily;
+      lastRail=craftHTML(); // Keep the focused selector in place until the world actually changes.
+      return;
+    }
+    if (b.dataset.civic) { civicAction(b.dataset.civic); return; }
     if (b.dataset.craft) craft(b.dataset.craft);
     if (b.dataset.act === "heal") heal();
     if (b.dataset.act === "eat") heal(true);
   };
   const mainAction = $("mainAction");
   let strikePointer = null;
+  $("bossInput").addEventListener("click",bossResponse);
   mainAction.addEventListener("pointerdown", e => {
     if (!e.isPrimary || e.button !== 0 || keys.has("Guard")) return;
     strikePointer = null;
@@ -5206,6 +5587,9 @@
     }
     if (s.ending) return;
     const k = e.code;
+    if (k==="KeyR" && !$("bossInput").hidden) {
+      e.preventDefault(); if (!e.repeat) bossResponse(); return;
+    }
     if (k==="KeyM") { e.preventDefault(); if (!e.repeat) open("city"); return; }
     if (
       [
